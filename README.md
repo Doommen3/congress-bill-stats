@@ -1,85 +1,120 @@
-# Congress Bill Stats
+<div align="center">
 
-A small FastAPI + vanilla JS web app that lists **how many bills each legislator sponsored** in a given Congress and **how many became law**, sorted high → low. It uses the official **Congress.gov API**.
+# Legislative Bill Stats
 
-> First load for a Congress pulls all bills (pagination) and can take 1–3 minutes; results are cached on disk.
+**A full-stack dashboard that aggregates and ranks bill activity across the U.S. Congress and the Illinois General Assembly.**
 
-## Quickstart (Local)
+[![Python](https://img.shields.io/badge/Python-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat&logo=javascript&logoColor=black)](https://developer.mozilla.org/docs/Web/JavaScript)
+[![Chart.js](https://img.shields.io/badge/Chart.js-FF6384?style=flat&logo=chartdotjs&logoColor=white)](https://www.chartjs.org/)
+[![D3.js](https://img.shields.io/badge/D3.js-F9A03C?style=flat&logo=d3dotjs&logoColor=white)](https://d3js.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-1) Python env & deps
+[**Live demo**](https://congress-bill-stats.onrender.com/)
+
+</div>
+
+## Overview
+
+Legislative Bill Stats answers a simple question with hard data: which legislators actually move bills, and how many of those bills become law? It pulls bill and sponsorship records from the official Congress.gov API and the Illinois General Assembly (ILGA) bulk data, normalizes them into a local SQLite database, and serves a searchable dashboard that ranks legislators by bills sponsored and laws enacted. Results are cached on disk and refreshed in the background so the interface stays responsive even while a full Congress is being ingested.
+
+## Features
+
+- **Two legislatures, one interface** — toggle between the U.S. Congress and the Illinois General Assembly, each with its own session selector.
+- **Ranked legislator stats** — bills sponsored, cosponsorships, and laws enacted, sorted high to low with a computed success rate.
+- **Search and filtering** — free-text search and chamber filters to narrow results instantly.
+- **Cosponsorship network graph** — an interactive D3.js force-directed visualization of cosponsorship relationships, with zoom, label toggles, and a minimum-connections threshold.
+- **Activity timeline** — a Chart.js timeline of legislative activity over the session.
+- **CSV export** — download the current ranked view (Congress or Illinois) as a CSV file.
+- **On-disk caching with background refresh** — first load of a session ingests the full dataset; subsequent loads serve cached results while updates run in the background.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Backend | Python, [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/) |
+| Storage | SQLite (Python `sqlite3`) |
+| HTTP / ingestion | `requests`, `httpx` |
+| Frontend | Vanilla JavaScript, HTML, CSS |
+| Visualization | [Chart.js](https://www.chartjs.org/) (timeline), [D3.js](https://d3js.org/) (network graph) |
+| Data sources | [Congress.gov API](https://api.congress.gov/) (via Data.gov), ILGA bulk XML, GovInfo Bill Status XML |
+| Testing | `pytest`, `pytest-asyncio` |
+
+## How it works
+
+### Backend (FastAPI + SQLite)
+
+The backend is a FastAPI application (`backend/main.py`) that both serves the static frontend and exposes a JSON API. Bill, legislator, and law records are ingested from external sources, parsed, and written into a local SQLite database (`backend/database.py` for Congress, `backend/illinois_database.py` for Illinois). For Congress data, "became law" is computed from the action codes in each bill's `latestAction` (public-law codes 36000–40000, private-law codes 41000–45000); for Illinois, enacted bills are detected by parsing Public Act numbers from the ILGA Bill Status XML.
+
+Aggregated stats are cached on disk, so the first request for a given session does the heavy ingestion and later requests are served from cache while a background refresh keeps the data current. Key endpoints include:
+
+- `GET /api/stats?congress=119` — ranked U.S. Congress legislator stats
+- `GET /api/refresh-status?congress=119` — background refresh status
+- `GET /api/il-stats?session=104` — ranked Illinois General Assembly stats
+- `GET /api/il-sessions` — available Illinois sessions
+- `GET /api/il-timeline` and `GET /api/il-network` — data for the timeline and network views
+- `GET /health` — health check
+
+### Frontend (JavaScript + Chart.js + D3.js)
+
+The frontend is a single static page (`frontend/static/index.html`, `app.js`, `styles.css`) served by FastAPI — no build step. It calls the JSON API and renders a sortable, filterable table of legislators along with two visualizations: a Chart.js timeline of legislative activity and a D3.js force-directed cosponsorship network with interactive zoom, label toggles, and connection-threshold controls. The legislature toggle reuses the same table layout and swaps in the appropriate data source and column headers (State for Congress, District for Illinois), and an export button serializes the current view to CSV client-side.
+
+## Getting started
+
+> The Congress data path requires an API key from [Data.gov](https://api.data.gov/signup/) (it works for the Congress.gov API). Illinois data does not require a key.
+
+### Backend
 
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-```
 
-2) Set your API key
+# configure your key
+cp .env.example .env                                 # then edit .env and set CONGRESS_API_KEY
 
-- Get a key from Data.gov (works for Congress.gov API).
-- Copy `.env.example` to `.env` and fill in `CONGRESS_API_KEY`
-
-3) Run
-
-```bash
+# run the API (also serves the frontend)
 uvicorn main:app --reload
+# or: python main.py
 ```
 
-4) Open the UI at http://localhost:8000
+The app listens on `http://localhost:8000` by default (override with the `PORT` environment variable).
 
-## Deploy (Render example)
+### Frontend
 
-- Push this folder to GitHub.
-- Create a new **Web Service** on Render → Build Command:
-  `pip install -r backend/requirements.txt`
-- Start Command:
-  `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
-- Set environment variables:
-  - `CONGRESS_API_KEY=...`
-  - `DEFAULT_CONGRESS=119` (optional)
-  - `CONGRESS_API_ROOT=https://api.data.gov/congress/v3` (optional)
-- Add a persistent disk if you want the cache to survive restarts, or remove caching in `main.py`.
+The frontend is static and is served by the backend at the root URL — there is nothing separate to build or start. Once the server is running, open:
 
-## Notes
+```
+http://localhost:8000
+```
 
-- "Became Law" is computed from **action codes** in `latestAction.actionCode`, using Congress.gov’s values for public/private law:
-  36000–40000 (public law) and 41000–45000 (private law).
-- Counting "passed both chambers" is possible by scanning each bill’s full action history (slower).
+The first load for a given Congress or Illinois session ingests the full dataset and can take a minute or more; subsequent loads are served from cache.
 
-## GovInfo Bulk Bill Status Pipeline (Optional, Recommended)
+### Configuration
 
-If you want to reduce Congress API calls, you can sync GovInfo Bill Status XML files and use them for sponsor/cosponsor data.
+Common environment variables (see `backend/.env.example`):
 
-1) Sync bulk XML files locally
+| Variable | Description |
+| --- | --- |
+| `CONGRESS_API_KEY` | Data.gov / Congress.gov API key (required for Congress data) |
+| `DEFAULT_CONGRESS` | Default Congress number, e.g. `119` (optional) |
+| `CONGRESS_API_ROOT` | Congress API base URL (optional) |
+| `DEFAULT_IL_SESSION` | Default Illinois GA session, e.g. `104` (optional) |
+| `PORT` | Port to bind the server to (defaults to `8000`) |
+
+### Tests
 
 ```bash
-python backend/sync_billstatus_bulk.py --congress 119 --dest ./cache/billstatus
+cd backend
+pytest -v
 ```
 
-Optional env vars:
-- `GOVINFO_API_KEY` (or `DATA_GOV_API_KEY`) - optional for bulk sync requests
-- `GOVINFO_BULK_JSON_ROOT` - defaults to `https://www.govinfo.gov/bulkdata/json/BILLSTATUS`
+## Author
 
-2) Point the app to local bulk XML
-
-```bash
-export BILL_STATUS_BULK_DIR=./cache/billstatus
-```
-
-3) Refresh using bulk source
-
-```bash
-# bulk only
-curl "http://localhost:8000/api/stats?congress=119&refresh=true&cosponsors=full&cosponsor_source=bulk"
-
-# bulk first, API fallback
-curl "http://localhost:8000/api/stats?congress=119&refresh=true&cosponsors=incremental&cosponsor_source=auto"
-```
-
-For cron jobs:
-- `CRON_COSPONSOR_SOURCE=auto|bulk|api`
-- `CRON_SYNC_BILLSTATUS_BULK=1` to sync GovInfo bulk data before rebuilding stats
+**Devin Oommen** — [devinoommen.com](https://devinoommen.com) · Oommen & Company
 
 ## License
 
-MIT
+Released under the [MIT License](LICENSE).
