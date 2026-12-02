@@ -6,12 +6,15 @@ import os
 import re
 import time
 import json
+import functools
+import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 
+import certifi
 import requests
 from requests.exceptions import Timeout, RequestException, ConnectionError as ReqConnErr
 
@@ -24,10 +27,22 @@ except ImportError:
 # =======================
 # Config
 # =======================
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_BACKEND_DIR)
+
 IL_FTP_ROOT = os.environ.get("IL_FTP_ROOT", "https://ilga.gov/ftp")
-IL_CACHE_DIR = os.environ.get("IL_CACHE_DIR", "./cache/illinois")
-IL_MAX_WORKERS = int(os.environ.get("IL_MAX_WORKERS", "4"))  # Lower for FTP politeness
-IL_REQUEST_DELAY = float(os.environ.get("IL_REQUEST_DELAY", "0.1"))  # Delay between requests
+IL_CACHE_DIR = os.environ.get("IL_CACHE_DIR", os.path.join(_REPO_ROOT, "cache", "illinois"))
+IL_ROSTER_OVERRIDES_PATH = os.environ.get(
+    "IL_ROSTER_OVERRIDES_PATH", os.path.join(_BACKEND_DIR, "il_roster_overrides.json")
+)
+# ILGA's robots.txt sets Crawl-delay: 10, so fetch one file at a time, 10 s apart.
+IL_MAX_WORKERS = int(os.environ.get("IL_MAX_WORKERS", "1"))
+IL_REQUEST_DELAY = float(os.environ.get("IL_REQUEST_DELAY", "10"))
+IL_MAX_FETCH_PER_RUN = int(os.environ.get("IL_MAX_FETCH_PER_RUN", "1500"))  # 0 means no cap
+# ILGA answers 403 to the python-requests User-Agent.
+IL_USER_AGENT = os.environ.get("IL_USER_AGENT", "il-bill-stats/1.0")
+# ilga.gov does not send its intermediate certificate; we ship it.
+IL_INTERMEDIATES_PEM = os.path.join(_BACKEND_DIR, "certs", "ilga_intermediates.pem")
 BIPARTISAN_PRIOR_WEIGHT = max(0, int(os.environ.get("IL_BIPARTISAN_PRIOR_WEIGHT", "20")))
 
 os.makedirs(IL_CACHE_DIR, exist_ok=True)
@@ -44,13 +59,18 @@ SESSION_YEARS = {
 # Public Act detection regex - matches "Public Act . . . . . . . . . 103-0324" format
 PUBLIC_ACT_PATTERN = re.compile(r'Public\s+Act\s*[.\s]*(\d{3}-\d{4})', re.IGNORECASE)
 
-# Sponsor action patterns (parsed from action text)
+# Sponsor action patterns, used only when a bill file has no <sponsors> summary line
 PRIMARY_FILED_PATTERN = re.compile(r'\b(Prefiled|Filed)\b.*\bby\b\s+(.+)$', re.IGNORECASE)
-CHIEF_SPONSOR_CHANGED_PATTERN = re.compile(r'\bChief\s+Sponsor\s+Changed\s+to\b\s+(.+)$', re.IGNORECASE)
-CHIEF_CO_ADD_PATTERN = re.compile(r'\bAdded\s+Chief\s+Co-?Sponsors?\b', re.IGNORECASE)
-CO_ADD_PATTERN = re.compile(r'\bAdded\s+Co-?Sponsors?\b', re.IGNORECASE)
-CHIEF_CO_REMOVE_PATTERN = re.compile(r'\bRemoved\s+Chief\s+Co-?Sponsors?\b', re.IGNORECASE)
-CO_REMOVE_PATTERN = re.compile(r'\bRemoved\s+Co-?Sponsors?\b', re.IGNORECASE)
+# "Alternate Chief Sponsor Changed to" names the second chamber's sponsor, not the primary.
+CHIEF_SPONSOR_CHANGED_PATTERN = re.compile(r'(?<!Alternate )\bChief\s+Sponsor\s+Changed\s+to\b\s+(.+)$', re.IGNORECASE)
+
+# Sponsor summary line (<sponsors> / <altsponsors>)
+CONTROL_CHARS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
+# The mark before each later name gives its role: "-" chief co-sponsor, ", " or " and " co-sponsor.
+# A comma before a suffix belongs to the name ("Edgar González, Jr.").
+SPONSOR_LINE_DELIMITER = re.compile(r'(-|,(?!\s*(?:Jr\.?|Sr\.?|II|III|IV)\b)\s*|\s+and\s+)')
+ACTION_NAME_PATTERN = re.compile(r'\b(Rep|Sen)\.\s+(.+)$')
+NOT_PEOPLE = {"all senators", "all representatives"}
 
 # Name normalization patterns
 TITLE_PATTERN = re.compile(r'^(Rep\.|Sen\.|Representative|Senator)\s+', re.IGNORECASE)
@@ -87,6 +107,18 @@ class DirectoryListingParser(HTMLParser):
 # =======================
 # HTTP helpers
 # =======================
+@functools.lru_cache(maxsize=None)
+def _il_ca_bundle() -> str:
+    """Path to a CA file holding certifi's roots plus ILGA's missing intermediate (built once per process)."""
+    with open(certifi.where(), encoding="utf-8") as f:
+        roots = f.read()
+    with open(IL_INTERMEDIATES_PEM, encoding="utf-8") as f:
+        intermediates = f.read()
+    with tempfile.NamedTemporaryFile("w", suffix=".pem", prefix="il-ca-", delete=False, encoding="utf-8") as f:
+        f.write(roots.rstrip("\n") + "\n" + intermediates)
+        return f.name
+
+
 def il_http_get(url: str, timeout: Tuple[int, int] = (15, 45)) -> requests.Response:
     """
     GET helper for ILGA FTP with retries and timeouts.
@@ -97,7 +129,12 @@ def il_http_get(url: str, timeout: Tuple[int, int] = (15, 45)) -> requests.Respo
             t0 = time.time()
             print(f"[il_http] GET {url}", flush=True)
 
-            resp = requests.get(url, timeout=timeout)
+            resp = requests.get(
+                url,
+                headers={"User-Agent": IL_USER_AGENT},
+                verify=_il_ca_bundle(),
+                timeout=timeout,
+            )
             dt = time.time() - t0
             print(f"[il_http] <- {resp.status_code} in {dt:.2f}s", flush=True)
 
@@ -389,52 +426,12 @@ def _strip_title_prefix(name: str) -> str:
 
 
 def _strip_action_suffixes(name: str) -> str:
-    """Remove trailing parentheticals and stray punctuation from action names."""
+    """Remove trailing parentheticals, text after ';' and stray punctuation from action names."""
     if not name:
         return ""
-    cleaned = name.split('(')[0].strip()
+    cleaned = name.split('(')[0].split(';')[0].strip()
     cleaned = cleaned.rstrip(' ,;')
     return cleaned
-
-
-def _split_name_list(raw: str) -> List[str]:
-    """Split a list of names from action text, handling suffix commas."""
-    if not raw:
-        return []
-
-    text = raw.strip()
-    if text.startswith('(') and text.endswith(')'):
-        text = text[1:-1].strip()
-
-    # Remove leading title like "Rep." / "Reps."
-    text = re.sub(r'^(Reps?\.|Rep\.|Sens?\.|Sen\.|Representatives?|Senators?)\s+', '', text, flags=re.IGNORECASE)
-
-    # Protect suffix commas like "Coffey, Jr."
-    text = re.sub(r',\s*(Jr\.?|Sr\.?|II|III|IV|V)\b', r' \1', text)
-
-    # Normalize separators
-    text = re.sub(r'\s+and\s+', ', ', text, flags=re.IGNORECASE)
-
-    parts = [p.strip() for p in text.split(',') if p.strip()]
-    names: List[str] = []
-    for part in parts:
-        part = re.sub(r'^(Reps?\.|Rep\.|Sens?\.|Sen\.|Representatives?|Senators?)\s+', '', part, flags=re.IGNORECASE)
-        part = _strip_action_suffixes(part)
-        if part:
-            names.append(part)
-    return names
-
-
-def _extract_names_from_action(text: str, pattern: re.Pattern) -> List[str]:
-    """Extract a list of names after a matching action prefix."""
-    if not text:
-        return []
-    match = pattern.search(text)
-    if not match:
-        return []
-    tail = text[match.end():].strip()
-    tail = tail.lstrip(": -")
-    return _split_name_list(tail)
 
 
 def _extract_primary_sponsor_from_actions(actions: List[Dict[str, Any]]) -> Optional[str]:
@@ -535,62 +532,86 @@ def _parse_actions(root: ET.Element) -> List[Dict[str, Any]]:
     return actions
 
 
-def _apply_sponsor_action(names: List[str], name: str, add: bool) -> None:
-    """Add or remove a sponsor name with normalization-based de-duplication."""
-    if not name:
-        return
-    key = normalize_name(name)
-    if not key:
-        return
-    if add:
-        if any(normalize_name(existing) == key for existing in names):
-            return
-        names.append(name)
-    else:
-        for idx, existing in enumerate(list(names)):
-            if normalize_name(existing) == key:
-                del names[idx]
+def _action_names_by_chamber(actions: List[Dict[str, Any]]) -> Dict[str, set]:
+    """Every "Rep. X" / "Sen. X" that ends an action (X cut at ';'), lowercased, per chamber."""
+    names: Dict[str, set] = {"house": set(), "senate": set()}
+    for action in actions:
+        match = ACTION_NAME_PATTERN.search(_normalize_action_text(action.get("text", "")))
+        if match:
+            name = match.group(2).split(";")[0].strip().lower()
+            names["house" if match.group(1) == "Rep" else "senate"].add(name)
+    return names
+
+
+def _join_hyphenated_names(pieces: List[str], known: set) -> List[str]:
+    """
+    Split a run of hyphen-joined pieces into names. A hyphen separates names
+    ("A B-C D") but also occurs inside them ("Eva-Dina Delgado", "Diane Blair-Sherlock").
+    Take the longest join that is a name from the bill's own actions; failing that,
+    a one-word piece starting the run joins the next piece and a one-word piece
+    after a name joins that name.
+    """
+    names: List[str] = []
+    i = 0
+    while i < len(pieces):
+        for j in range(len(pieces), i, -1):
+            joined = "-".join(pieces[i:j])
+            if joined.lower() in known:
+                names.append(joined)
+                i = j
                 break
+        else:
+            piece = pieces[i]
+            one_word = " " not in piece
+            if one_word and names:
+                names[-1] += "-" + piece
+                i += 1
+            elif one_word and i == 0 and len(pieces) > 1:
+                names.append(piece + "-" + pieces[1])
+                i += 2
+            else:
+                names.append(piece)
+                i += 1
+    return names
 
 
-def _extract_sponsor_changes_from_actions(actions: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
-    """Extract chief co-sponsors and co-sponsors from action text."""
+def _read_sponsor_line(line: Optional[str], known: set) -> Tuple[Optional[str], List[str], List[str]]:
+    """
+    Read an ILGA sponsor summary line such as "Sen. A, B-C, D and E" or "(Rep. A-B)".
+    The first name is the chief sponsor; for each later name the mark before it gives
+    the role: "-" chief co-sponsor, ", " or " and " co-sponsor. Returns
+    (chief, chief_co_sponsors, co_sponsors) in ILGA's order.
+    """
+    text = " ".join((line or "").split())
+    text = re.sub(r"^\(|\)$", "", text).strip()
+    text = re.sub(r"^(Rep|Sen)\.\s+", "", text)
+    if not text:
+        return None, [], []
+
+    # parts alternates piece, mark, piece, mark, ...; group hyphen-joined pieces into runs.
+    parts = SPONSOR_LINE_DELIMITER.split(text)
+    runs: List[Tuple[bool, List[str]]] = []  # (is first run, pieces)
+    for i in range(0, len(parts), 2):
+        piece = parts[i].strip()
+        if i > 0 and parts[i - 1] == "-":
+            runs[-1][1].append(piece)
+        else:
+            runs.append((i == 0, [piece]))
+
+    chief: Optional[str] = None
     chief_co: List[str] = []
     co: List[str] = []
-
-    for action in actions:
-        text = _normalize_action_text(action.get("text", ""))
-        if not text:
-            continue
-
-        if CHIEF_CO_ADD_PATTERN.search(text):
-            names = _extract_names_from_action(text, CHIEF_CO_ADD_PATTERN)
-            for name in names:
-                _apply_sponsor_action(chief_co, name, True)
-                _apply_sponsor_action(co, name, False)
-            continue
-
-        if CHIEF_CO_REMOVE_PATTERN.search(text):
-            names = _extract_names_from_action(text, CHIEF_CO_REMOVE_PATTERN)
-            for name in names:
-                _apply_sponsor_action(chief_co, name, False)
-            continue
-
-        if CO_ADD_PATTERN.search(text):
-            names = _extract_names_from_action(text, CO_ADD_PATTERN)
-            for name in names:
-                if any(normalize_name(existing) == normalize_name(name) for existing in chief_co):
-                    continue
-                _apply_sponsor_action(co, name, True)
-            continue
-
-        if CO_REMOVE_PATTERN.search(text):
-            names = _extract_names_from_action(text, CO_REMOVE_PATTERN)
-            for name in names:
-                _apply_sponsor_action(co, name, False)
-            continue
-
-    return chief_co, co
+    for is_first, pieces in runs:
+        for k, name in enumerate(_join_hyphenated_names([p for p in pieces if p], known)):
+            if name.lower() in NOT_PEOPLE:
+                continue
+            if k > 0:
+                chief_co.append(name)
+            elif is_first:
+                chief = name
+            else:
+                co.append(name)
+    return chief, chief_co, co
 
 
 def _infer_chamber_from_name(raw_name: str) -> Optional[str]:
@@ -789,7 +810,7 @@ def parse_bill_xml(xml_content: str, filename: str, ga_session: int) -> Optional
     bill_number = int(match.group(3))
 
     try:
-        root = ET.fromstring(xml_content)
+        root = ET.fromstring(CONTROL_CHARS.sub("", xml_content))
     except ET.ParseError as e:
         print(f"[il_xml] Failed to parse bill XML {filename}: {e}", flush=True)
         return None
@@ -859,9 +880,23 @@ def parse_bill_xml(xml_content: str, filename: str, ga_session: int) -> Optional
             latest_action_text = action_text
             latest_action_date = _get_text(last_action, 'statusdate') or latest_action_date
 
-    # Extract sponsor roles from actions
-    primary_sponsor_name = _extract_primary_sponsor_from_actions(actions)
-    chief_co_sponsors, co_sponsors = _extract_sponsor_changes_from_actions(actions)
+    # Sponsor roles come from ILGA's summary line: <sponsors> for the chamber of origin,
+    # <altsponsors> for the second chamber. Hyphenated names are resolved with the
+    # names the bill's own actions use in each chamber.
+    own_line = _get_text(root, './/sponsor/sponsors')
+    alt_chief_sponsor: Optional[str] = None
+    alt_chief_co_sponsors: List[str] = []
+    alt_co_sponsors: List[str] = []
+    if own_line:
+        known = _action_names_by_chamber(actions)
+        own_chamber, other_chamber = ("house", "senate") if bill_type.startswith("h") else ("senate", "house")
+        primary_sponsor_name, chief_co_sponsors, co_sponsors = _read_sponsor_line(own_line, known[own_chamber])
+        alt_chief_sponsor, alt_chief_co_sponsors, alt_co_sponsors = _read_sponsor_line(
+            _get_text(root, './/sponsor/altsponsors'), known[other_chamber]
+        )
+    else:
+        primary_sponsor_name = _extract_primary_sponsor_from_actions(actions)
+        chief_co_sponsors, co_sponsors = [], []
 
     if not primary_sponsor_name:
         primary_sponsor_name = sponsor_name
@@ -877,6 +912,10 @@ def parse_bill_xml(xml_content: str, filename: str, ga_session: int) -> Optional
         "primary_sponsor_name": primary_sponsor_name,
         "chief_co_sponsors": chief_co_sponsors,
         "co_sponsors": co_sponsors,
+        # Second-chamber sponsors: stored, never counted (D-001)
+        "alt_chief_sponsor": alt_chief_sponsor,
+        "alt_chief_co_sponsors": alt_chief_co_sponsors,
+        "alt_co_sponsors": alt_co_sponsors,
         "title": title[:500] if title else None,  # Truncate long titles
         "synopsis": synopsis[:1000] if synopsis else None,  # Truncate long synopsis
         "latest_action_text": latest_action_text[:500] if latest_action_text else None,

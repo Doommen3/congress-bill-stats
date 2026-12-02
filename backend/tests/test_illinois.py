@@ -385,11 +385,12 @@ class TestBillXMLParsing:
 
 
 class TestActionSponsorParsing:
-    """Tests for parsing sponsor roles from action lists."""
+    """Tests for sponsor roles: ILGA's summary line, and the action fallback when it is missing."""
 
     SAMPLE_ACTION_SPONSOR_XML = """<?xml version="1.0" encoding="utf-8"?>
     <BillStatus>
       <shortdesc>GENERAL ANESTHESIA COVERAGE</shortdesc>
+      <sponsor><sponsors>Rep. William E Hauter-Diane Blair-Sherlock-Tracy Katz Muhl, Amy Briel, Rick Ryan and Michael J. Coffey, Jr.</sponsors></sponsor>
       <actions>
         <statusdate>1/3/2025</statusdate>
         <chamber>House</chamber>
@@ -416,14 +417,15 @@ class TestActionSponsorParsing:
     </BillStatus>
     """
 
-    def test_parse_action_roles(self):
+    def test_parse_summary_line_roles(self):
         bill = parse_bill_xml(self.SAMPLE_ACTION_SPONSOR_XML, "10400HB1141.xml", 104)
         assert bill["primary_sponsor_name"] == "William E Hauter"
+        # The hyphen inside Blair-Sherlock is resolved with the name in the actions.
         assert bill["chief_co_sponsors"] == ["Diane Blair-Sherlock", "Tracy Katz Muhl"]
         assert "Harry Benton" not in bill["co_sponsors"]
         assert "Amy Briel" in bill["co_sponsors"]
         assert "Rick Ryan" in bill["co_sponsors"]
-        assert "Michael J. Coffey Jr." in bill["co_sponsors"]
+        assert "Michael J. Coffey, Jr." in bill["co_sponsors"]
 
     SAMPLE_SPONSOR_CHANGED_XML = """<?xml version="1.0" encoding="utf-8"?>
     <BillStatus>
@@ -451,6 +453,22 @@ class TestActionSponsorParsing:
         # Should be Amy Briel (the changed sponsor), not Emanuel Chris Welch (original filer)
         assert bill["primary_sponsor_name"] == "Amy Briel"
         assert bill["public_act_number"] == "104-0165"
+
+    def test_fallback_ignores_alternate_chief_sponsor_change(self):
+        """Without a summary line, the second chamber's sponsor change does not replace the primary."""
+        xml = """<?xml version="1.0" encoding="utf-8"?>
+        <BillStatus>
+          <actions>
+            <statusdate>1/9/2025</statusdate><chamber>House</chamber>
+            <action>Filed with the Clerk by Rep. Amy Briel</action>
+            <statusdate>4/2/2025</statusdate><chamber>Senate</chamber>
+            <action>Alternate Chief Sponsor Changed to Sen. Sam Stone</action>
+          </actions>
+        </BillStatus>
+        """
+        bill = parse_bill_xml(xml, "10400HB0002.xml", 104)
+        assert bill["primary_sponsor_name"] == "Amy Briel"
+        assert bill["chief_co_sponsors"] == [] and bill["co_sponsors"] == []
 
 
 class TestSessionHelpers:

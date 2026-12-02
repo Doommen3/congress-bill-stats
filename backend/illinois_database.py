@@ -123,6 +123,14 @@ def init_il_database():
             "co_sponsors": "TEXT",
             "filing_date": "TEXT",
             "enactment_date": "TEXT",
+            # Second-chamber sponsors (stored, never counted) and ILGA's listing timestamp
+            "alt_chief_sponsor": "TEXT",
+            "alt_chief_co_sponsors": "TEXT",
+            "alt_co_sponsors": "TEXT",
+            "source_modified": "TEXT",
+        })
+        _ensure_table_columns(cursor, "il_legislators", {
+            "is_former": "INTEGER DEFAULT 0",
         })
 
         conn.commit()
@@ -164,13 +172,14 @@ def save_il_legislators_batch(ga_session: int, legislators: List[Dict[str, Any]]
                 leg.get("last_name"),
                 leg.get("party"),
                 leg.get("title"),
+                1 if leg.get("is_former") else 0,
                 now
             ))
 
         cursor.executemany("""
             INSERT OR REPLACE INTO il_legislators
-            (member_id, ga_session, chamber, district, name, first_name, last_name, party, title, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (member_id, ga_session, chamber, district, name, first_name, last_name, party, title, is_former, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, data)
         conn.commit()
         print(f"[il_db] Saved {len(data)} IL legislators for session {ga_session}", flush=True)
@@ -229,6 +238,10 @@ def save_il_bills_batch(ga_session: int, bills: List[Dict[str, Any]]):
                 b.get("filing_date"),
                 b.get("enactment_date"),
                 b.get("public_act_number"),
+                b.get("alt_chief_sponsor"),
+                json.dumps(b.get("alt_chief_co_sponsors") or []),
+                json.dumps(b.get("alt_co_sponsors") or []),
+                b.get("source_modified"),
                 now
             ))
 
@@ -237,8 +250,9 @@ def save_il_bills_batch(ga_session: int, bills: List[Dict[str, Any]]):
             (bill_id, ga_session, bill_type, bill_number, sponsor_member_id, sponsor_name_raw,
              primary_sponsor_name, chief_co_sponsors, co_sponsors,
              title, synopsis, latest_action_text, latest_action_date, filing_date, enactment_date,
-             public_act_number, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             public_act_number, alt_chief_sponsor, alt_chief_co_sponsors, alt_co_sponsors,
+             source_modified, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, data)
         conn.commit()
         print(f"[il_db] Saved {len(data)} IL bills for session {ga_session}", flush=True)
@@ -538,51 +552,30 @@ def get_il_timeline_data(ga_session: int) -> Dict[str, Any]:
     Get bill activity data for timeline visualization.
     Returns bills aggregated by month for filing and enactment dates.
     """
+    def month_key(date_str: Optional[str]) -> Optional[str]:
+        """M/D/YYYY -> YYYY-MM, or None when the date is missing or malformed."""
+        parts = (date_str or "").strip().split("/")
+        if len(parts) != 3 or not all(p.isdigit() for p in parts):
+            return None
+        return f"{parts[2]}-{parts[0].zfill(2)}"
+
     with get_db_connection() as conn:
         cursor = conn.cursor()
-
-        # Get filing dates
+        # Dates are M/D/YYYY, so group in Python by parsed year and month.
         cursor.execute("""
-            SELECT filing_date, COUNT(*) as count
-            FROM il_bills
-            WHERE ga_session = ? AND filing_date IS NOT NULL AND filing_date != ''
-            GROUP BY substr(filing_date, 1, 7)
-            ORDER BY filing_date
+            SELECT filing_date, enactment_date, public_act_number
+            FROM il_bills WHERE ga_session = ?
         """, (ga_session,))
 
-        # Parse and aggregate by month (filing_date is M/D/YYYY format)
         filed_by_month: Dict[str, int] = {}
-        for row in cursor.fetchall():
-            date_str = row["filing_date"]
-            try:
-                # Parse M/D/YYYY and convert to YYYY-MM
-                parts = date_str.split("/")
-                if len(parts) == 3:
-                    month_key = f"{parts[2]}-{parts[0].zfill(2)}"
-                    filed_by_month[month_key] = filed_by_month.get(month_key, 0) + row["count"]
-            except (ValueError, IndexError):
-                continue
-
-        # Get enactment dates
-        cursor.execute("""
-            SELECT enactment_date, COUNT(*) as count
-            FROM il_bills
-            WHERE ga_session = ? AND enactment_date IS NOT NULL AND enactment_date != ''
-                AND public_act_number IS NOT NULL AND public_act_number != ''
-            GROUP BY substr(enactment_date, 1, 7)
-            ORDER BY enactment_date
-        """, (ga_session,))
-
         enacted_by_month: Dict[str, int] = {}
         for row in cursor.fetchall():
-            date_str = row["enactment_date"]
-            try:
-                parts = date_str.split("/")
-                if len(parts) == 3:
-                    month_key = f"{parts[2]}-{parts[0].zfill(2)}"
-                    enacted_by_month[month_key] = enacted_by_month.get(month_key, 0) + row["count"]
-            except (ValueError, IndexError):
-                continue
+            filed = month_key(row["filing_date"])
+            if filed:
+                filed_by_month[filed] = filed_by_month.get(filed, 0) + 1
+            enacted = month_key(row["enactment_date"]) if row["public_act_number"] else None
+            if enacted:
+                enacted_by_month[enacted] = enacted_by_month.get(enacted, 0) + 1
 
         # Get all months in order
         all_months = sorted(set(list(filed_by_month.keys()) + list(enacted_by_month.keys())))
