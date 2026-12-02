@@ -1,0 +1,17 @@
+"""
+Keep the test suite away from the repo's real cache files and database.
+
+These variables are read when main.py, database.py, illinois_database.py and
+illinois_stats.py are first imported, so they must be set before any test
+module imports them. Without this, API tests wrote fixture data into
+cache/illinois/il_stats_104.json, which was then committed and served live.
+"""
+import os
+import tempfile
+
+_TMP = tempfile.mkdtemp(prefix="cbs-tests-")
+
+os.environ["DATABASE_PATH"] = os.path.join(_TMP, "test.db")
+os.environ["CACHE_DIR"] = os.path.join(_TMP, "cache")
+os.environ["IL_CACHE_DIR"] = os.path.join(_TMP, "cache", "illinois")
+os.environ["IL_REQUEST_DELAY"] = "0"

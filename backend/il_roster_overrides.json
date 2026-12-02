@@ -1,0 +1,16 @@
+{
+  "_about": "Per-session roster corrections for Illinois. 'aliases' maps a name as ILGA wrote it on older bill actions to the member's current name. 'former_members' lists members who left their seat before this project first stored them, so their bills stay credited; members who leave later are kept automatically from the stored roster. Party and district below come from ILGA's 103rd GA member files (ilga.gov/ftp/Members/103HouseMembers.xml and 103SenateMembers.xml), read 2026-12-02.",
+  "104": {
+    "aliases": {
+      "Anne Stava-Murray": "Anne Stava"
+    },
+    "former_members": [
+      {"name": "Harry Benton", "chamber": "house", "district": 97, "party": "D"},
+      {"name": "Terra Costa Howard", "chamber": "house", "district": 42, "party": "D"},
+      {"name": "Martin J. Moylan", "chamber": "house", "district": 55, "party": "D"},
+      {"name": "Paul Jacobs", "chamber": "house", "district": 118, "party": "R"},
+      {"name": "Dale Fowler", "chamber": "senate", "district": 59, "party": "R"},
+      {"name": "Dan McConchie", "chamber": "senate", "district": 26, "party": "R"}
+    ]
+  }
+}
