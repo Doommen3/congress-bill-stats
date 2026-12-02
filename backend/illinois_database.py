@@ -720,32 +720,35 @@ def get_il_network_data(
         """, (ga_session,))
 
         legislator_info: Dict[str, Dict[str, Any]] = {}
-        # Build multiple lookup indexes for fuzzy matching
-        lookup_exact: Dict[str, str] = {}  # normalized name -> member_id
-        lookup_last: Dict[str, list] = {}  # last name -> [member_ids]
-        lookup_first_last: Dict[str, str] = {}  # "first last" -> member_id
+        # Build multiple lookup indexes for fuzzy matching, scoped by chamber
+        # (House co-sponsors should not be matched to Senate, and vice versa.)
+        lookup_exact: Dict[tuple, str] = {}  # (chamber, normalized) -> member_id
+        lookup_last: Dict[tuple, list] = {}  # (chamber, last) -> [member_ids]
+        lookup_first_last: Dict[tuple, str] = {}  # (chamber, "first last") -> member_id
 
         for row in cursor.fetchall():
             member_id = row["member_id"]
+            chamber = (row["chamber"] or "").strip().lower()
             legislator_info[member_id] = {
                 "id": member_id,
                 "name": row["name"],
                 "party": row["party"],
-                "chamber": row["chamber"],
+                "chamber": chamber,
                 "district": row["district"],
             }
             # Build lookup indexes
             normalized = _normalize_name_for_network(row["name"])
-            lookup_exact[normalized] = member_id
+            lookup_exact[(chamber, normalized)] = member_id
 
             first_name = (row["first_name"] or "").lower().strip()
             last_name = (row["last_name"] or "").lower().strip()
             if first_name and last_name:
-                lookup_first_last[f"{first_name} {last_name}"] = member_id
+                lookup_first_last[(chamber, f"{first_name} {last_name}")] = member_id
             if last_name:
-                if last_name not in lookup_last:
-                    lookup_last[last_name] = []
-                lookup_last[last_name].append(member_id)
+                key = (chamber, last_name)
+                if key not in lookup_last:
+                    lookup_last[key] = []
+                lookup_last[key].append(member_id)
 
         # Now get all bills with sponsors and co-sponsors
         cursor.execute("""
@@ -763,20 +766,26 @@ def get_il_network_data(
         # Build connection counts between legislators
         connections: Dict[tuple, int] = {}  # (member1, member2) -> count
 
-        def match_cosponsor(name: str) -> Optional[str]:
-            """Match co-sponsor name to member_id using fuzzy matching."""
+        def match_cosponsor(name: str, chamber_hint: Optional[str]) -> Optional[str]:
+            """Match co-sponsor name to member_id using fuzzy matching, constrained to chamber when provided."""
             normalized = _normalize_name_for_network(name)
+            chamber_key = (chamber_hint or "").strip().lower()
+            if not chamber_key:
+                return None
             # Try exact match
-            if normalized in lookup_exact:
-                return lookup_exact[normalized]
+            exact_key = (chamber_key, normalized)
+            if exact_key in lookup_exact:
+                return lookup_exact[exact_key]
             # Try first+last match
             first, last = _get_name_parts(normalized)
             key = f"{first} {last}"
-            if key in lookup_first_last:
-                return lookup_first_last[key]
+            fl_key = (chamber_key, key)
+            if fl_key in lookup_first_last:
+                return lookup_first_last[fl_key]
             # Try last name only (if unique)
-            if last in lookup_last and len(lookup_last[last]) == 1:
-                return lookup_last[last][0]
+            last_key = (chamber_key, last)
+            if last_key in lookup_last and len(lookup_last[last_key]) == 1:
+                return lookup_last[last_key][0]
             return None
 
         # Process bills for co-sponsorship links
@@ -784,6 +793,7 @@ def get_il_network_data(
             sponsor_id = row["sponsor_member_id"]
             if not sponsor_id:
                 continue
+            sponsor_chamber = (legislator_info.get(sponsor_id, {}) or {}).get("chamber")
 
             # Parse co-sponsors JSON
             chief_co = []
@@ -801,7 +811,7 @@ def get_il_network_data(
 
             # For each co-sponsor, create a link to the primary sponsor
             for cosponsor_name in all_cosponsors:
-                cosponsor_id = match_cosponsor(cosponsor_name)
+                cosponsor_id = match_cosponsor(cosponsor_name, sponsor_chamber)
 
                 if not cosponsor_id or cosponsor_id == sponsor_id:
                     continue
