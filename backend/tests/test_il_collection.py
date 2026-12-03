@@ -849,9 +849,7 @@ class TestHttp:
 # =======================
 class TestIsolation:
     def test_suite_does_not_point_at_repo_data(self):
-        import main
-
-        for path in (il.IL_CACHE_DIR, il.IL_RAW_DIR, main.CACHE_DIR, os.environ["DATABASE_PATH"], il_db.DB_PATH):
+        for path in (il.IL_CACHE_DIR, il.IL_RAW_DIR, os.environ["DATABASE_PATH"], il_db.DB_PATH):
             assert not os.path.abspath(path).startswith(REPO + os.sep), path
 
     def test_illinois_database_does_not_follow_the_congress_setting(self):

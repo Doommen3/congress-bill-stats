@@ -4,6 +4,7 @@ Live factual checks for the deployed site.
 These tests are opt-in because they call live services and can fail when the
 deployed cache is stale versus source-of-truth datasets.
 """
+import json
 import os
 import re
 from typing import Dict, Set
@@ -19,8 +20,7 @@ LIVE_CONGRESS = int(os.getenv("LIVE_CONGRESS", "119"))
 LIVE_IL_SESSION = int(os.getenv("LIVE_IL_SESSION", "104"))
 REQUEST_TIMEOUT = int(os.getenv("LIVE_REQUEST_TIMEOUT", "90"))
 
-CONGRESS_API_ROOT = os.getenv("LIVE_CONGRESS_API_ROOT", "https://api.congress.gov/v3").rstrip("/")
-CONGRESS_API_KEY = os.getenv("LIVE_CONGRESS_API_KEY", os.getenv("CONGRESS_API_KEY", "DEMO_KEY"))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ILGA_BILLSTATUS_DIR = os.getenv(
     "LIVE_ILGA_BILLSTATUS_DIR",
     f"https://ilga.gov/ftp/legislation/{LIVE_IL_SESSION}/BillStatus/XML",
@@ -46,15 +46,6 @@ def _get_text(url: str) -> str:
     return resp.text
 
 
-def _congress_count(path: str) -> int:
-    payload = _get_json(
-        f"{CONGRESS_API_ROOT}/{path.lstrip('/')}",
-        params={"limit": 1, "offset": 0, "format": "json"},
-        headers={"X-Api-Key": CONGRESS_API_KEY, "Accept": "application/json"},
-    )
-    return int((payload.get("pagination") or {}).get("count") or 0)
-
-
 def _extract_hb_sb_bill_files(directory_html: str) -> Set[str]:
     hrefs = re.findall(r'href=["\']?([^"\'> ]+)', directory_html, flags=re.IGNORECASE)
     filenames = {h.rsplit("/", 1)[-1] for h in hrefs}
@@ -67,36 +58,29 @@ def _extract_public_act_numbers(public_acts_html: str, ga_session: int) -> Set[s
     return set(pattern.findall(public_acts_html))
 
 
-def test_live_congress_summary_matches_authoritative_sources():
+def test_live_congress_is_the_committed_verified_file():
+    """
+    The deployed site serves the stats file committed in this checkout (pull first: the
+    nightly job commits to main), and its newest Congress was checked within 36 hours.
+    The numbers themselves are checked against GovInfo and Congress.gov when the file is
+    built (backend/scripts/reconcile_congress.py), not here.
+    """
+    listed = _get_json(f"{LIVE_SITE_URL}/api/congresses")["congresses"]
+    assert LIVE_CONGRESS in [c["congress"] for c in listed]
+    newest = listed[0]
+    assert newest["congress"] == max(c["congress"] for c in listed)
+    assert newest["stale"] is False, f"Congress {newest['congress']} was last verified {newest['verified_at']}"
+
     stats = _get_json(f"{LIVE_SITE_URL}/api/stats", params={"congress": LIVE_CONGRESS})
-    summary = stats["summary"]
-    rows = stats["rows"]
+    with open(os.path.join(REPO, "cache", "congress", f"stats_{LIVE_CONGRESS}.json"), encoding="utf-8") as f:
+        committed = json.load(f)
+    assert stats["summary"] == committed["summary"]
+    assert stats["rows"] == committed["rows"]
 
-    # Internal consistency of what's displayed.
-    assert summary["total_legislators"] == len(rows)
-    assert summary["total_bills"] == sum((r.get("primary_sponsor_total") or r.get("sponsored_total") or 0) for r in rows)
-    assert summary["public_laws"] == sum(r.get("public_law_count", 0) for r in rows)
-    assert summary["private_laws"] == sum(r.get("private_law_count", 0) for r in rows)
-    assert summary["total_laws"] == sum(r.get("enacted_total", 0) for r in rows)
-
-    # External factual checks against Congress.gov.
-    source_total_bills = _congress_count(f"/bill/{LIVE_CONGRESS}")
-    source_public_laws = _congress_count(f"/law/{LIVE_CONGRESS}/pub")
-    source_private_laws = _congress_count(f"/law/{LIVE_CONGRESS}/priv")
-
-    mismatches = []
-    if summary["total_bills"] != source_total_bills:
-        mismatches.append(f"total_bills site={summary['total_bills']} source={source_total_bills}")
-    if summary["public_laws"] != source_public_laws:
-        mismatches.append(f"public_laws site={summary['public_laws']} source={source_public_laws}")
-    if summary["private_laws"] != source_private_laws:
-        mismatches.append(f"private_laws site={summary['private_laws']} source={source_private_laws}")
-    if summary["total_laws"] != source_public_laws + source_private_laws:
-        mismatches.append(
-            f"total_laws site={summary['total_laws']} source={source_public_laws + source_private_laws}"
-        )
-
-    assert not mismatches, "; ".join(mismatches)
+    summary, rows = stats["summary"], stats["rows"]
+    assert summary["total_legislators"] == len({r["bioguideId"] for r in rows})
+    assert sum(r["sponsored_total"] for r in rows) + summary["bills_without_sponsor"] == summary["total_bills"]
+    assert sum(r["enacted_total"] for r in rows) + summary["laws_without_sponsor"] == summary["total_laws"]
 
 
 def test_live_ilga_summary_matches_authoritative_sources():
