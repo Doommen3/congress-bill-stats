@@ -107,7 +107,7 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Links: `docs/il-103-load-report.md`; D-023 to D-037; merged to `main` on Devin's instruction (D-032)
 
 ### B-08 The Congress data we hold and show is checked against the source and is current
-- Status: Ready
+- Status: In progress
 - Tier: 1
 - Priority: 2
 - Why: "We need to check the data that we have for congress ... and make sure that the data we are displaying now is up to date" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 6)
@@ -115,56 +115,57 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
   - For every Congress the site offers, stored bill counts by type equal the count in GovInfo's BILLSTATUS bulk listing, read on a stated date
   - Stored laws equal the source's count of bills that became law
   - The live site's totals equal the stored totals, and the report states the date the live data runs to
-  - A report in `docs/` lists every mismatch, and `.claude/data-dictionary.md` gains entries for the Congress tables
+  - A report in `docs/` lists every mismatch, and `.claude/data-dictionary.md` gains entries for the Congress stats files and raw zips
 - Verify: the comparison command the item adds, plus `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
 - Out of scope: the scheduled refresh (B-10); fixing parser faults (B-09)
-- Needs from Devin: nothing, on the assumption that GovInfo's public bulk files are enough. No Congress.gov API key is on this Mac; one is needed only if they are not.
-- Links: do B-09 first; `backend/govinfo_bulk_sync.py`
+- Needs from Devin: the Congress.gov API key, only if totals should also be cross-checked against the API
+- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 3 and 5); D-039 to D-041
 
 ### B-09 The code that parses and charts Congress data is verified correct
-- Status: Ready
+- Status: In progress
 - Tier: 1
 - Priority: 1
 - Why: "we need to verify the code we have to parse and visualize data is correct" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 7)
 - Acceptance:
   - A script compares the parser's sponsor, cosponsors and became-law result with an independent reading of the same BILLSTATUS files over one full Congress, and prints agree and disagree counts
   - Each fault found is fixed with a test on a real file
-  - For each Congress, the timeline's filed total equals the bill count, its enacted total equals the law count, and the graph's members are all in the table
+  - For each Congress, the rows' sponsored and enacted sums equal the summary totals (Congress has no timeline or graph)
   - Findings and fixes are in a report in `docs/`
 - Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`, plus the script
 - Out of scope: redesigning any chart; a fault that needs more than one module comes back as a new item
 - Needs from Devin: nothing
-- Links: the Illinois version of this work: `docs/il-data-fix-report.md`
+- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 1 to 3); the Illinois version of this work: `docs/il-data-fix-report.md`
 
 ### B-10 Congress data refreshes on a schedule and the page follows
-- Status: Needs spec
+- Status: In progress
 - Tier: 2
 - Priority: 3
 - Why: "make a cron job that updates it automatically" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 6) and "We need to make sure we verify that with the cron job and after we update the data that the visualizations and tables on the page update" (line 9)
 - Acceptance:
   - A scheduled job refreshes the current Congress every day with nobody starting it
-  - After a run, the live table, timeline and graph show the new data with no manual step (the Illinois version failed this once: D-022)
+  - After a run, the live table, cards and leaderboards show the new data with no manual step (the Illinois version failed this once: D-022)
   - A run with no upstream change writes nothing, and a failed run is visible
   - No billed CI runs
 - Verify: a successful scheduled run, then the live site's totals against the source
 - Out of scope: past Congresses that no longer change
-- Needs from Devin: approve the spec (not written yet). Its main question: a GitHub Actions job that commits the data, as Illinois does (D-002), or a job on the host (`backend/cron_refresh.py`). If the Congress.gov API is used, only you can add its key as a secret.
-- Links: D-002, D-015, D-022
+- Needs from Devin: approval to push (checkpoint B). The spec is the plan approved on 2026-12-03: a GitHub Actions job that commits `cache/congress/`, built from GovInfo bulk files, with no key
+- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 7 and 8); D-002, D-015, D-022, D-039, D-047
 
 ### B-11 The Congress selector lists only Congresses whose data is verified
-- Status: Needs spec
+- Status: In progress
 - Tier: 2
 - Priority: 7
 - Why: "We need to make sure that the drop down selector for which congress only shows a congress if we verified that we have all the data for it, and for the current congress if we verified we have all data up to yesterday" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 8)
 - Acceptance:
   - A Congress appears in the selector only when a stored check shows its data complete against the source
-  - The current Congress appears only when that check covers data through yesterday
+  - The current Congress stays listed with a "Last verified <date>" warning when its check is older than yesterday (D-042)
   - A Congress that fails the check is absent (a test)
+  - The Congress number box becomes a list filled from the API
   - The check's result and date are stored and can be read from the API
 - Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
 - Out of scope: the Illinois session selector
-- Needs from Devin: approve the spec (not written yet). It needs B-08 for the check and B-10 for "up to yesterday".
-- Links: B-08, B-10
+- Needs from Devin: nothing; the spec is the plan approved on 2026-12-03
+- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (step 4); B-08, B-10; D-041, D-042, D-048
 
 ### B-12 The General Assembly network graph is intuitive and useful
 - Status: Needs spec
@@ -179,3 +180,16 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Out of scope: the Congress graph, unless the interview says otherwise
 - Needs from Devin: the design interview
 - Links: B-06
+
+### B-13 The Bipartisan and Fastest-to-Enact tabs show something for Congress, or are hidden
+- Status: Needs decision
+- Tier: 1
+- Priority: 11
+- Why: found during the Congress audit on 2026-12-03, not from a to-do file. Both tabs rely on fields the Congress build never produces, so they are empty for Congress.
+- Acceptance:
+  - The decision is recorded in `docs/decisions.md`
+  - For Congress, each tab either shows data that reconciles to the table or does not appear (checked by loading the page)
+- Verify: load the page with Congress selected
+- Out of scope: the Illinois tabs
+- Needs from Devin: Hide both tabs for Congress now, and fill them later from the bulk files? Recommended: yes.
+- Links: `.claude/plans/congress-pipeline.md` ("Not in this plan")
