@@ -8,6 +8,7 @@ import time
 import json
 import functools
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple
@@ -34,7 +35,8 @@ IL_CACHE_DIR = os.environ.get("IL_CACHE_DIR", os.path.join(_REPO_ROOT, "cache", 
 IL_ROSTER_OVERRIDES_PATH = os.environ.get(
     "IL_ROSTER_OVERRIDES_PATH", os.path.join(_BACKEND_DIR, "il_roster_overrides.json")
 )
-# ILGA's robots.txt sets Crawl-delay: 10, so fetch one file at a time, 10 s apart.
+# ILGA's robots.txt sets Crawl-delay: 10, so fetch one file at a time, 10 s apart
+# (enforced for every request in _il_paced_get).
 IL_MAX_WORKERS = int(os.environ.get("IL_MAX_WORKERS", "1"))
 IL_REQUEST_DELAY = float(os.environ.get("IL_REQUEST_DELAY", "10"))
 IL_MAX_FETCH_PER_RUN = int(os.environ.get("IL_MAX_FETCH_PER_RUN", "1500"))  # 0 means no cap
@@ -103,9 +105,32 @@ def _il_ca_bundle() -> str:
         return f.name
 
 
+_il_pace_lock = threading.Lock()
+_il_last_response_at: Optional[float] = None
+
+
+def _il_paced_get(url: str, timeout: Tuple[int, int]) -> requests.Response:
+    """One request to ILGA at a time, held until IL_REQUEST_DELAY has passed since the last response."""
+    global _il_last_response_at
+    with _il_pace_lock:
+        if _il_last_response_at is not None:
+            wait = _il_last_response_at + IL_REQUEST_DELAY - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+        try:
+            return requests.get(
+                url,
+                headers={"User-Agent": IL_USER_AGENT},
+                verify=_il_ca_bundle(),
+                timeout=timeout,
+            )
+        finally:
+            _il_last_response_at = time.monotonic()
+
+
 def il_http_get(url: str, timeout: Tuple[int, int] = (15, 45)) -> requests.Response:
     """
-    GET helper for ILGA FTP with retries and timeouts.
+    GET helper for ILGA FTP with retries and timeouts. Every attempt is paced.
     Returns the raw response object.
     """
     for attempt in range(3):
@@ -113,12 +138,7 @@ def il_http_get(url: str, timeout: Tuple[int, int] = (15, 45)) -> requests.Respo
             t0 = time.time()
             print(f"[il_http] GET {url}", flush=True)
 
-            resp = requests.get(
-                url,
-                headers={"User-Agent": IL_USER_AGENT},
-                verify=_il_ca_bundle(),
-                timeout=timeout,
-            )
+            resp = _il_paced_get(url, timeout)
             dt = time.time() - t0
             print(f"[il_http] <- {resp.status_code} in {dt:.2f}s", flush=True)
 
@@ -923,8 +943,6 @@ class ILDataFetcher:
         except Exception as e:
             print(f"[il_fetch] Error fetching House members: {e}", flush=True)
 
-        time.sleep(IL_REQUEST_DELAY)
-
         # Fetch Senate members
         senate_url = f"{self.members_url}/{self.ga_session}SenateMembers.xml"
         try:
@@ -938,7 +956,6 @@ class ILDataFetcher:
 
     def fetch_bill_list(self) -> Dict[str, str]:
         """Get {bill XML filename: ILGA's timestamp for it} from the directory listing, HB and SB only."""
-        time.sleep(IL_REQUEST_DELAY)
         try:
             files = il_fetch_directory_listing(self.bills_url)
             # Filter to HB and SB files only (exclude amendments, resolutions, etc. for now)
@@ -954,7 +971,6 @@ class ILDataFetcher:
         url = f"{self.bills_url}/{filename}"
         try:
             xml_content = il_fetch_xml(url)
-            time.sleep(IL_REQUEST_DELAY)
             return parse_bill_xml(xml_content, filename, self.ga_session)
         except Exception as e:
             print(f"[il_fetch] Error fetching bill {filename}: {e}", flush=True)

@@ -33,3 +33,6 @@ backend/cache/http/
 # Ignore local GovInfo bulk XML sync output
 cache/billstatus/
 backend/cache/billstatus/
+
+# Raw ILGA files kept locally so rebuilds need no further ILGA requests
+.il_mirror/

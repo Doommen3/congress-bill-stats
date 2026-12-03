@@ -661,6 +661,77 @@ class TestHttp:
         assert re.search(r'IL_REQUEST_DELAY"\s*,\s*"10"', source)
         assert re.search(r'IL_MAX_WORKERS"\s*,\s*"1"', source)
 
+    @pytest.fixture
+    def paced(self, monkeypatch):
+        """A fake clock and a scripted ILGA. Returns (log, script): log gets the (start, end)
+        time of every request; script holds the answers to give, 200 once it runs out."""
+        clock = {"now": 5000.0}
+        log, script = [], []
+
+        def fake_sleep(seconds):
+            clock["now"] += seconds
+
+        def fake_get(url, **kwargs):
+            start = clock["now"]
+            clock["now"] += 0.4  # the response takes time
+            log.append((start, clock["now"]))
+            answer = script.pop(0) if script else 200
+            if isinstance(answer, Exception):
+                raise answer
+            resp = FakeResponse(b"ok")
+            resp.status_code = answer
+
+            def raise_for_status():
+                if answer >= 400:
+                    raise il.requests.exceptions.HTTPError(str(answer))
+
+            resp.raise_for_status = raise_for_status
+            return resp
+
+        monkeypatch.setattr(il.time, "sleep", fake_sleep)
+        monkeypatch.setattr(il.time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(il.requests, "get", fake_get)
+        monkeypatch.setattr(il, "IL_REQUEST_DELAY", 10.0)
+        monkeypatch.setattr(il, "_il_last_response_at", None, raising=False)
+        return log, script
+
+    @staticmethod
+    def waits(log):
+        """Seconds between the end of each request and the start of the next."""
+        return [log[i + 1][0] - log[i][1] for i in range(len(log) - 1)]
+
+    def test_each_request_waits_the_full_delay_after_the_last_response(self, paced):
+        log, _ = paced
+        folder = "https://ilga.gov/ftp/legislation/104/BillStatus/XML"
+
+        il.il_http_get(folder)  # the listing, then the first bills straight after it
+        il.il_http_get(f"{folder}/10400HB0001.xml")
+        il.il_http_get(f"{folder}/10400HB0002.xml")
+
+        assert len(log) == 3
+        assert min(self.waits(log)) >= 10
+
+    def test_a_retry_waits_the_full_delay(self, paced):
+        log, script = paced
+        script.extend([500, il.requests.exceptions.Timeout("slow"), 200])
+
+        il.il_http_get("https://ilga.gov/ftp/Members/104HouseMembers.xml")
+
+        assert len(log) == 3
+        assert min(self.waits(log)) >= 10
+
+    def test_a_failed_request_is_still_followed_by_the_full_delay(self, paced):
+        log, script = paced
+        script.extend([404, 404, 404])
+        folder = "https://ilga.gov/ftp/legislation/104/BillStatus/XML"
+
+        with pytest.raises(RuntimeError):
+            il.il_http_get(f"{folder}/10400HB0001.xml")
+        il.il_http_get(f"{folder}/10400HB0002.xml")
+
+        assert len(log) == 4
+        assert min(self.waits(log)) >= 10
+
 
 # =======================
 # Test isolation
