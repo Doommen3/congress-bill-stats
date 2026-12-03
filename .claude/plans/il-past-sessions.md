@@ -160,12 +160,12 @@ Record his answer as a `DECIDED` row. No request for session N before it. (Discl
 10:00 UTC, when the nightly job runs.
 
 ```bash
-IL_FTP_ROOT=https://ftp.ilga.gov IL_REQUEST_DELAY=0.0715 IL_MAX_FETCH_PER_RUN=0 \
+IL_FTP_ROOT=https://ftp.ilga.gov IL_REQUEST_DELAY=0 IL_REQUEST_INTERVAL=0.0715 IL_MAX_FETCH_PER_RUN=0 \
   caffeinate -i .venv/bin/python backend/refresh_illinois.py --session 102 --kept-members \
   2>&1 | tee data/ilga/102/fetch.log
 ```
 
-- `0.0715` is 10 s / 140. `https://ftp.ilga.gov` is the host ILGA's `robots.txt` names for
+- `0.0715` is 10 s / 140, measured from the start of one request to the start of the next (D-077). `https://ftp.ilga.gov` is the host ILGA's `robots.txt` names for
   bulk retrieval; `data/ilga/` is ignored by git, so the log stays with the raw files.
 - Stop and report on: a certificate error (verification is never turned off), a listing
   that is not 200 or names no HB/SB file, any `429`, or the run stopping itself after 5
@@ -254,7 +254,7 @@ The rows as recorded are in `docs/decisions.md`; that file governs if the two di
 |---|---|---|---|
 | Part A: setup | done 2026-12-03 | Suite: 206 passed, 2 skipped. The 103rd rebuilt offline into a scratch database: 9,926 bills, 1,082 laws, 0 unmatched, equal to the committed stats file. Held 102nd member files: 118 and 59 members, each with a first and last name. Committed database and stats files unchanged. Reviewer: nothing blocking | `0bb4cdf3`, pushed to `main` 2026-12-03 (D-076) |
 | 102nd (2021-2022) | Gate A passed 2026-12-03 (D-075); round in progress on `feat/il-102-session` | 10,123 HB and SB files listed at ILGA on 2026-12-03 | |
-| Pace fix before the 101st (D-077) | not started | The 102nd load ran at about 50 requests per 10 s, a third of the 140 Devin set. A past-session load must reach 140 per 10 s and not exceed it | |
+| Pace fix (D-077), made during the 102nd round at Devin's instruction | in progress | The 102nd load ran at about 50 requests per 10 s, a third of the 140 Devin set. A past-session load must reach 140 per 10 s and not exceed it | |
 | 101st (2019-2020) | not started | | |
 | 100th (2017-2018) | not started | | |
 | 99th (2015-2016) | not started | | |

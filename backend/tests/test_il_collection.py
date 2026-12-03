@@ -863,7 +863,7 @@ class TestHttp:
             seen.update(kwargs)
             return FakeResponse(b"ok")
 
-        monkeypatch.setattr(il.requests, "get", fake_get)
+        monkeypatch.setattr(il._il_session, "get", fake_get)
 
         il.il_http_get("https://ilga.gov/ftp/Members/104HouseMembers.xml")
 
@@ -884,6 +884,7 @@ class TestHttp:
         source = open(os.path.join(BACKEND, "illinois_stats.py"), encoding="utf-8").read()
         assert re.search(r'IL_REQUEST_DELAY"\s*,\s*"10"', source)
         assert re.search(r'IL_MAX_WORKERS"\s*,\s*"1"', source)
+        assert re.search(r'IL_REQUEST_INTERVAL"\s*,\s*"0"', source)  # the start-to-start pace is off unless asked for
 
     @pytest.fixture
     def paced(self, monkeypatch):
@@ -914,9 +915,11 @@ class TestHttp:
 
         monkeypatch.setattr(il.time, "sleep", fake_sleep)
         monkeypatch.setattr(il.time, "monotonic", lambda: clock["now"])
-        monkeypatch.setattr(il.requests, "get", fake_get)
+        monkeypatch.setattr(il._il_session, "get", fake_get)
         monkeypatch.setattr(il, "IL_REQUEST_DELAY", 10.0)
+        monkeypatch.setattr(il, "IL_REQUEST_INTERVAL", 0.0, raising=False)
         monkeypatch.setattr(il, "_il_last_response_at", None, raising=False)
+        monkeypatch.setattr(il, "_il_last_request_at", None, raising=False)
         return log, script
 
     @staticmethod
@@ -955,6 +958,78 @@ class TestHttp:
 
         assert len(log) == 4
         assert min(self.waits(log)) >= 10
+
+    @pytest.fixture
+    def rated(self, monkeypatch):
+        """The pace of a past-session load (D-066, D-077): no wait after an answer, requests started
+        0.0715 s apart. Returns (starts, took): starts gets the start time of every request; took[0]
+        is how long ILGA takes to answer."""
+        clock = {"now": 9000.0}
+        starts, took = [], [0.03]
+
+        def fake_get(url, **kwargs):
+            starts.append(clock["now"])
+            clock["now"] += took[0]
+            return FakeResponse(b"ok")
+
+        monkeypatch.setattr(il.time, "sleep", lambda seconds: clock.__setitem__("now", clock["now"] + seconds))
+        monkeypatch.setattr(il.time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(il._il_session, "get", fake_get)
+        monkeypatch.setattr(il, "IL_REQUEST_DELAY", 0.0)
+        monkeypatch.setattr(il, "IL_REQUEST_INTERVAL", 0.0715)
+        monkeypatch.setattr(il, "_il_last_response_at", None, raising=False)
+        monkeypatch.setattr(il, "_il_last_request_at", None, raising=False)
+        return starts, took
+
+    def test_past_session_pace_sends_140_requests_every_ten_seconds(self, rated):
+        starts, _ = rated
+        for n in range(281):
+            il.il_http_get(f"https://ftp.ilga.gov/legislation/102/BillStatus/XML/10200HB{n:04d}.xml")
+
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        assert min(gaps) >= 0.0715 - 1e-9   # never closer than 10 s / 140 ...
+        assert max(gaps) <= 0.0715 + 1e-9   # ... and no slower: the 0.03 s an answer takes is not added on top
+        for first in (0, 70, 140):          # any 10 seconds holds 140 requests, not 141
+            assert sum(1 for t in starts if starts[first] <= t < starts[first] + 10) == 140
+
+    def test_a_slow_answer_never_puts_two_requests_in_flight(self, rated):
+        starts, took = rated
+        took[0] = 0.2   # ILGA answers slower than the interval
+        for n in range(5):
+            il.il_http_get(f"https://ftp.ilga.gov/legislation/102/BillStatus/XML/10200HB{n:04d}.xml")
+
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        assert all(abs(g - 0.2) < 1e-9 for g in gaps)   # the next starts when the answer is in, with no wait added
+
+    def test_requests_reuse_one_connection(self):
+        import http.server
+        import threading
+
+        ports = set()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                ports.add(self.client_address[1])
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for n in range(3):
+                assert il.il_http_get(f"http://127.0.0.1:{server.server_port}/{n}.xml").status_code == 200
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        assert len(ports) == 1   # one connection kept open, not a new one (and a new handshake) for every file
 
 
 # =======================

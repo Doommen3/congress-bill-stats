@@ -157,7 +157,8 @@ Each run requests from ILGA only the bill files whose timestamp in ILGA's direct
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `IL_REQUEST_DELAY` | `10` | Seconds between requests to ILGA |
+| `IL_REQUEST_DELAY` | `10` | Seconds waited after ILGA's previous answer before the next request |
+| `IL_REQUEST_INTERVAL` | `0` | Least seconds between the starts of two requests; `0` means no such limit. Only a past-session load sets it |
 | `IL_MAX_WORKERS` | `1` | Worker threads; requests still go out one at a time |
 | `IL_MAX_FETCH_PER_RUN` | `1500` | Bill files requested from ILGA per run; `0` means no cap |
 | `IL_USER_AGENT` | `il-bill-stats/1.0` | User-Agent sent to ILGA (it refuses `python-requests`) |
@@ -177,11 +178,11 @@ The defaults are slow on purpose: ILGA's `robots.txt` asks for a 10-second crawl
 Sessions before the 103rd are loaded one General Assembly at a time, each only after the owner's go-ahead (D-065):
 
 ```bash
-IL_FTP_ROOT=https://ftp.ilga.gov IL_REQUEST_DELAY=0.0715 IL_MAX_FETCH_PER_RUN=0 \
+IL_FTP_ROOT=https://ftp.ilga.gov IL_REQUEST_DELAY=0 IL_REQUEST_INTERVAL=0.0715 IL_MAX_FETCH_PER_RUN=0 \
   python backend/refresh_illinois.py --session 102 --kept-members
 ```
 
-`IL_REQUEST_DELAY=0.0715` is 10 seconds divided by 140. Requests still go out one at a time, and no more than 140 leave in any 10 seconds (D-066). That is faster than the `Crawl-delay: 10` in ILGA's `robots.txt`, by decision D-066, and a tenth of the rate of the two bulk downloads. ILGA's `robots.txt` states no other limit and says nothing about parallel connections (`ilga.gov` and `ftp.ilga.gov`, read 2026-12-03). `--kept-members` reads a member file from `data/ilga/` when it is held and requests it only when it is not; a finished session's roster no longer changes. An interrupted load resumes with the same command. ILGA publishes member files for the 98th GA onward only, so the 93rd to 97th cannot be loaded this way (D-072). The round and its checks are in `.claude/plans/il-past-sessions.md`.
+`IL_REQUEST_INTERVAL=0.0715` is 10 seconds divided by 140: requests start that far apart, one at a time on one kept-open connection, so a load sends 140 every 10 seconds and never more (D-066, D-077). When ILGA takes longer than that to answer, the next request waits for the answer. That is faster than the `Crawl-delay: 10` in ILGA's `robots.txt`, by decision D-066, and a tenth of the rate of the two bulk downloads. ILGA's `robots.txt` states no other limit and says nothing about parallel connections (`ilga.gov` and `ftp.ilga.gov`, read 2026-12-03). `--kept-members` reads a member file from `data/ilga/` when it is held and requests it only when it is not; a finished session's roster no longer changes. An interrupted load resumes with the same command. ILGA publishes member files for the 98th GA onward only, so the 93rd to 97th cannot be loaded this way (D-072). The round and its checks are in `.claude/plans/il-past-sessions.md`.
 
 **Nightly refresh.** `.github/workflows/refresh-illinois.yml` runs `backend/refresh_illinois.py` on GitHub Actions every night at 09:17 UTC. When the data changed, it commits `backend/congress_stats.db` and `cache/illinois/` to `main`; on a night with no change it commits nothing. The deployed site serves those committed files, so it shows the new data once the host redeploys from `main`. The workflow runs only on its schedule or when started by hand from the Actions tab, never on push or pull request. A failed run (ILGA unreachable, certificate error, empty member list) fails the job and leaves the data as it was. GitHub disables scheduled workflows in a public repository after 60 days without repository activity; re-enable it from the Actions tab if that happens.
 

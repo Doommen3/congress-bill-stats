@@ -41,6 +41,9 @@ IL_ROSTER_OVERRIDES_PATH = os.environ.get(
 # (enforced for every request in _il_paced_get).
 IL_MAX_WORKERS = int(os.environ.get("IL_MAX_WORKERS", "1"))
 IL_REQUEST_DELAY = float(os.environ.get("IL_REQUEST_DELAY", "10"))
+# Least seconds between the starts of two requests; 0 means no such limit.
+# A past-session load sets 0.0715 (10 s / 140) with IL_REQUEST_DELAY=0.
+IL_REQUEST_INTERVAL = float(os.environ.get("IL_REQUEST_INTERVAL", "0"))
 IL_MAX_FETCH_PER_RUN = int(os.environ.get("IL_MAX_FETCH_PER_RUN", "1500"))  # 0 means no cap
 IL_MAX_FAILED_IN_A_ROW = 5  # a run stops requesting bill files after this many failures in a row
 # ILGA answers 403 to the python-requests User-Agent.
@@ -117,18 +120,28 @@ def _il_ca_bundle() -> str:
 
 _il_pace_lock = threading.Lock()
 _il_last_response_at: Optional[float] = None
+_il_last_request_at: Optional[float] = None
+_il_session = requests.Session()  # one kept-open connection; the lock keeps its use one at a time
 
 
 def _il_paced_get(url: str, timeout: Tuple[int, int]) -> requests.Response:
-    """One request to ILGA at a time, held until IL_REQUEST_DELAY has passed since the last response."""
-    global _il_last_response_at
+    """
+    One request to ILGA at a time, started no earlier than IL_REQUEST_DELAY after the last
+    response and no earlier than IL_REQUEST_INTERVAL after the start of the last request.
+    """
+    global _il_last_response_at, _il_last_request_at
     with _il_pace_lock:
+        now = time.monotonic()
+        wait = 0.0
         if _il_last_response_at is not None:
-            wait = _il_last_response_at + IL_REQUEST_DELAY - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
+            wait = max(wait, _il_last_response_at + IL_REQUEST_DELAY - now)
+        if _il_last_request_at is not None:
+            wait = max(wait, _il_last_request_at + IL_REQUEST_INTERVAL - now)
+        if wait > 0:
+            time.sleep(wait)
+        _il_last_request_at = time.monotonic()
         try:
-            return requests.get(
+            return _il_session.get(
                 url,
                 headers={"User-Agent": IL_USER_AGENT},
                 verify=_il_ca_bundle(),
