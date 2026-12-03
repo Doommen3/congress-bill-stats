@@ -16,6 +16,15 @@ values were read from each file by hand on 2026-12-03:
   hjres133  Public Law 119-46 (an enacted joint resolution)
   sjres59   no cosponsors on the resolution; 3 on its amendments, one of them
             the resolution's own sponsor
+
+Three more are from GovInfo's zips of 2026-12-03 and are added only by the
+tests that name them:
+
+  s766      Public Law 119-120, with its "Became Public Law" actions
+  hr766     never left committee, yet its file carries a <laws> entry for Public
+            Law 119-120. Congress.gov (read 2026-12-03) gives that law to S. 766
+            and lists no law for H.R. 766: an error in GovInfo's file (D-053)
+  hr3377    Private Law 119-1
 """
 import hashlib
 import io
@@ -130,6 +139,31 @@ class TestParser:
         assert parse_fixture("s201")["laws"] == [
             {"type": "Public Law", "number": "119-32", "date": "2025-08-14"}
         ]
+
+    def test_private_law(self):
+        # Logged as "Became Private Law No: 119-1." (action codes E40000 and 41000).
+        bill = parse_fixture("hr3377")
+        assert bill["laws"] == [{"type": "Private Law", "number": "119-1", "date": "2026-03-26"}]
+        assert bill["laws_set_aside"] == []
+
+    def test_a_law_entry_with_no_became_law_action_is_not_a_law(self):
+        # D-053: a measure is enacted only when its file says so twice, in <laws> and in a
+        # "Became ... Law No:" action. H.R. 766 has the entry alone and was never enacted.
+        wrong = parse_fixture("hr766")
+        assert wrong["laws"] == []
+        assert wrong["laws_set_aside"] == [{"type": "Public Law", "number": "119-120"}]
+
+        right = parse_fixture("s766")
+        assert right["laws"] == [{"type": "Public Law", "number": "119-120", "date": "2026-10-07"}]
+        assert right["laws_set_aside"] == []
+
+    def test_a_became_law_action_with_no_law_entry_is_not_a_law_either(self):
+        raw = make_bill("s", 9000, sponsor=person("S000001", "Sen. Stone, Sam [D-OH]", "D", "OH"),
+                        law=("Public Law", "119-98", "2026-11-30"))
+        raw = re.sub(rb"<laws>.*?</laws>", b"", raw, flags=re.S)
+        bill = cs.parse_bill_status(raw)
+        assert bill["laws"] == []
+        assert bill["laws_set_aside"] == [{"type": "Public Law", "number": "119-98"}]
 
     def test_a_bill_with_no_sponsor_still_parses(self):
         # No file in the 2026-02-03 snapshot lacks a sponsor, so this one is hr10 with the element cut out.
@@ -425,6 +459,7 @@ class TestBuild:
         assert as_time(check["verified_at"]) == clock["now"]
         assert check["checks"] and all(check["checks"].values())
         assert check["member_conflicts"] == []
+        assert check["laws_set_aside"] == []
         assert set(check["types"]) == set(COUNTED)
         counts = {t: (check["types"][t]["listed"], check["types"][t]["parsed"]) for t in COUNTED}
         assert counts == {"hr": (2, 2), "s": (4, 4), "hjres": (1, 1), "sjres": (1, 1)}
@@ -447,6 +482,21 @@ class TestBuild:
         before["verification"].pop("verified_at")
         after["verification"].pop("verified_at")
         assert after == before
+
+    def test_a_listing_that_names_a_file_the_zip_does_not_hold_is_not_a_quiet_night(self, govinfo, clock):
+        # GovInfo lists a new bill file but the zip keeps its old timestamp. The stats file no
+        # longer matches the listing, so it must not be marked as checked.
+        run_refresh(govinfo)
+        before = fingerprint()
+        clock["now"] += timedelta(days=1)
+        govinfo.put(make_bill("hr", 9001, sponsor=person("J000299", "Rep. Johnson, Mike [R-LA-4]", "R", "LA")))
+        govinfo.left_out_of_zip.add("BILLSTATUS-119hr9001.xml")
+
+        with pytest.raises(cs.CongressBuildError):
+            run_refresh(govinfo)
+
+        assert fingerprint() == before
+        assert govinfo.zips_requested() == []   # the kept zip is the one GovInfo still serves
 
     def test_only_the_changed_zip_is_requested(self, govinfo, clock):
         run_refresh(govinfo)
@@ -487,6 +537,37 @@ class TestBuild:
             run_refresh(govinfo)
 
         assert fingerprint() == before
+
+    def test_law_named_on_two_bills_counts_for_the_one_with_the_action(self, govinfo):
+        for name in ("hr766", "s766", "hr3377"):
+            govinfo.put(fixture_bytes(f"BILLSTATUS-119{name}.xml"))
+
+        stats = run_refresh(govinfo)
+        summary = stats["summary"]
+
+        assert summary["total_bills"] == 11
+        # s201 and hjres133, plus S. 766 (public) and H.R. 3377 (private). H.R. 766 adds none.
+        assert (summary["total_laws"], summary["public_laws"], summary["private_laws"]) == (4, 3, 1)
+        assert sum(r["enacted_total"] for r in stats["rows"]) == 4
+        garcia, ernst, norman = (row(stats, who) for who in ("G000598", "E000295", "N000190"))
+        assert (garcia["sponsored_total"], garcia["enacted_total"], garcia["public_law_count"]) == (1, 0, 0)
+        assert (ernst["sponsored_total"], ernst["enacted_total"], ernst["public_law_count"]) == (1, 1, 1)
+        assert (norman["enacted_total"], norman["public_law_count"], norman["private_law_count"]) == (1, 0, 1)
+        # What was not counted is on the record, and explained: S. 766 confirms that law number.
+        assert stats["verification"]["laws_set_aside"] == [
+            {"bill": "hr766", "type": "Public Law", "number": "119-120"}
+        ]
+        assert all(stats["verification"]["checks"].values())
+
+    def test_half_the_evidence_for_a_law_no_other_bill_confirms_writes_nothing(self, govinfo):
+        # Without S. 766 nothing says which measure became Public Law 119-120: a law may be
+        # missing from the count, so the build must not pass its checks.
+        govinfo.put(fixture_bytes("BILLSTATUS-119hr766.xml"))
+
+        with pytest.raises(cs.CongressBuildError, match="119-120"):
+            run_refresh(govinfo)
+
+        assert not os.path.exists(cs.congress_cache_path(119))
 
     def test_bill_without_a_sponsor_is_counted_as_a_bill(self, govinfo):
         govinfo.put(make_bill("hr", 9002, sponsor=None, cosponsors=[

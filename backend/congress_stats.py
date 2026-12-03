@@ -130,10 +130,20 @@ def parse_bill_status(raw: bytes) -> dict:
         m = BECAME_LAW_PATTERN.search(_text(item, "text"))
         if m:
             became.setdefault((m.group(1), m.group(2)), _text(item, "actionDate"))
-    laws = []
+    # A law counts only when the file names it twice, in <laws> and in a "Became ... Law No:"
+    # action (D-053). A law named by only one of the two is set aside, for the record.
+    laws, laws_set_aside, entered = [], [], set()
     for item in bill.findall("laws/item"):
         law_type, number = _text(item, "type"), _text(item, "number")
-        laws.append({"type": law_type, "number": number, "date": became.get((law_type.split(" ")[0], number))})
+        key = (law_type.split(" ")[0], number)
+        entered.add(key)
+        if key in became:
+            laws.append({"type": law_type, "number": number, "date": became[key]})
+        else:
+            laws_set_aside.append({"type": law_type, "number": number})
+    for kind, number in became:
+        if (kind, number) not in entered:
+            laws_set_aside.append({"type": f"{kind} Law", "number": number})
 
     return {
         "congress": int(_text(bill, "congress")),
@@ -143,6 +153,7 @@ def parse_bill_status(raw: bytes) -> dict:
         "sponsor": sponsor,
         "cosponsors": list(cosponsors.values()),
         "laws": laws,
+        "laws_set_aside": laws_set_aside,
     }
 
 
@@ -172,6 +183,14 @@ def _write_atomic(path: str, data: bytes) -> None:
 
 def _write_json(path: str, data) -> None:
     _write_atomic(path, json.dumps(data, indent=1).encode("utf-8"))
+
+
+def _listed_files(listing: dict, congress: int, bill_type: str) -> list:
+    """Bill file names the listing names, sorted (the zip's own entry left out)."""
+    pattern = _bill_file_pattern(congress, bill_type)
+    return sorted(
+        e.get("justFileName") for e in listing.get("files", []) if pattern.fullmatch(e.get("justFileName") or "")
+    )
 
 
 def _zip_entry(listing: dict, congress: int, bill_type: str) -> dict:
@@ -226,13 +245,12 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
     seen_as = {}        # bioguide id -> {(party, state)}
     summary = dict.fromkeys(("total_bills", "total_laws", "public_laws", "private_laws", "bills_without_sponsor"), 0)
     types, problems = {}, []
+    confirmed = set()   # (Public | Private, number) of every law counted, on any bill
+    set_aside = []      # laws a file names only once (D-053)
 
     for bill_type in COUNTED_TYPES:
         pattern = _bill_file_pattern(congress, bill_type)
-        listed = sorted(
-            e.get("justFileName") for e in listings[bill_type].get("files", [])
-            if pattern.fullmatch(e.get("justFileName") or "")
-        )
+        listed = _listed_files(listings[bill_type], congress, bill_type)
         parsed = []
         # One bill file at a time; only the counts are kept.
         with zipfile.ZipFile(os.path.join(folder, _zip_name(congress, bill_type))) as z:
@@ -245,6 +263,11 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
                 chamber = "House" if bill["type"].startswith("h") else "Senate"
                 recency = (bill["introduced_date"], bill["type"], bill["number"])
                 kinds = {law["type"].split(" ")[0] for law in bill["laws"]}
+                confirmed.update((law["type"].split(" ")[0], law["number"]) for law in bill["laws"])
+                set_aside.extend(
+                    {"bill": f"{bill['type']}{bill['number']}", "type": law["type"], "number": law["number"]}
+                    for law in bill["laws_set_aside"]
+                )
 
                 summary["total_bills"] += 1
                 if kinds:
@@ -295,11 +318,17 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
 
     sponsored = sum(r["sponsored_total"] for r in out_rows)
     enacted = sum(r["enacted_total"] for r in out_rows)
+    # A law set aside on one bill must be counted on another, or a law may be missing from the count.
+    unconfirmed = sorted({law["number"] for law in set_aside
+                          if (law["type"].split(" ")[0], law["number"]) not in confirmed})
     checks = {
         "files_match_listing": not problems,
         "sponsored_add_up": sponsored + summary["bills_without_sponsor"] == summary["total_bills"],
         "enacted_add_up": enacted == summary["total_laws"],
+        "laws_confirmed": not unconfirmed,
     }
+    if unconfirmed:
+        problems.append(f"laws named only once and counted on no bill: {', '.join(unconfirmed)}")
     if not checks["sponsored_add_up"]:
         problems.append(f"sum(sponsored) {sponsored} + {summary['bills_without_sponsor']} without a sponsor "
                         f"!= total_bills {summary['total_bills']}")
@@ -318,6 +347,7 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
             "verified_at": verified_at,
             "types": types,
             "checks": checks,
+            "laws_set_aside": sorted(set_aside, key=lambda law: (law["bill"], law["type"], law["number"])),
             # Members whose party or state differs between bill files; the row takes the most recent bill's.
             "member_conflicts": [
                 {"bioguideId": bioguide, "seen_as": [f"{party}-{state}" for party, state in sorted(pairs)]}
@@ -359,8 +389,12 @@ def build_congress_stats(congress: int, offline: bool = False) -> dict:
 
     if not offline:
         built_from = ((previous or {}).get("verification") or {}).get("types") or {}
-        if previous and all((built_from.get(t) or {}).get("zip_modified") == zip_stamps[t] for t in COUNTED_TYPES):
-            # Quiet night: GovInfo still matches the stats file. Record the check, rebuild nothing.
+        if previous and all(
+            (built_from.get(t) or {}).get("zip_modified") == zip_stamps[t]
+            and (built_from.get(t) or {}).get("listed") == len(_listed_files(listings[t], congress, t))
+            for t in COUNTED_TYPES
+        ):
+            # Quiet night: GovInfo's zips and file counts still match the stats file. Record the check, rebuild nothing.
             previous["verification"]["verified_at"] = verified_at
             _write_json(stats_path, previous)
             return previous

@@ -7,13 +7,18 @@ This script reads the same kept zips with a second, separately written reader
 
   Check 1, parser against the second reader, on every bill file: the same
   measure (Congress, type, number), the same sponsor, the same set of cosponsors
-  who have not withdrawn, the same original cosponsors, the same laws. No
-  disagreement is allowed.
+  who have not withdrawn, the same original cosponsors, the same laws, the same
+  law evidence set aside. No disagreement is allowed.
 
-  Check 2, second evidence inside each file: a bill with a <laws> entry must
-  also carry a "Became Public Law No: N-N" (or Private) action with the same
-  number, and the reverse; when the action is logged more than once the dates
-  must agree, and the parser's law date must be that date.
+  Check 2, the evidence for each law. A measure counts as enacted only when its
+  file says so twice: a <laws> entry and a "Became Public Law No: N-N" (or
+  Private) action with the same number (D-053). A law named by only one of the
+  two is set aside, not counted. That is accepted when another bill in the same
+  Congress confirms the law number (GovInfo's file for H.R. 766 of the 119th
+  names Public Law 119-120, which is S. 766), and fails the run when no bill
+  does, because a law may then be missing from the count. It also fails when
+  one law number is confirmed on two bills, when a law's actions carry different
+  dates, or when the parser's law date is not the action's date.
 
   Check 3, totals:
     a. the bill files in each kept zip are exactly the ones GovInfo's listing
@@ -96,6 +101,11 @@ def read_bill(raw):
             if m:
                 became[(m.group(1), m.group(2))].add(text(item, "actionDate"))
 
+    named = {(kind.split()[0], number): kind for kind, number in laws}   # from <laws>
+    for kind, number in became:                                          # from the actions
+        named.setdefault((kind, number), f"{kind} Law")
+    both = {key for key in named if key in became and (named[key], key[1]) in laws}
+
     return {
         "congress": int(text(bill, "congress") or 0),
         "type": bill_type,
@@ -104,7 +114,8 @@ def read_bill(raw):
         "sponsor": sponsor,
         "cosponsors": active,
         "originals": original & active,
-        "laws": laws,
+        "laws": sorted((named[key], key[1]) for key in both),                 # counted
+        "set_aside": sorted((named[key], key[1]) for key in set(named) - both),  # one half of the evidence only
         "became": dict(became),
     }
 
@@ -129,18 +140,15 @@ def compare_with_parser(parsed, mine):
     laws = sorted((law.get("type"), law.get("number")) for law in parsed.get("laws") or [])
     if laws != mine["laws"]:
         problems.append(("laws_differ", f"{laws} vs {mine['laws']}"))
+    aside = sorted((law.get("type"), law.get("number")) for law in parsed.get("laws_set_aside") or [])
+    if aside != mine["set_aside"]:
+        problems.append(("laws_set_aside_differ", f"{aside} vs {mine['set_aside']}"))
     return problems
 
 
 def compare_law_evidence(parsed, mine):
-    """Check 2 for one file: a list of (problem, detail)."""
+    """Check 2 for one file (dates): a list of (problem, detail). The rest of check 2 needs every file."""
     problems = []
-    from_laws = {(kind.split()[0], number) for kind, number in mine["laws"]}
-    from_actions = set(mine["became"])
-    for kind, number in sorted(from_laws - from_actions):
-        problems.append(("law_without_became_action", f"{kind} {number}"))
-    for kind, number in sorted(from_actions - from_laws):
-        problems.append(("became_action_without_law", f"{kind} {number}"))
     for (kind, number), dates in sorted(mine["became"].items()):
         if len(dates) > 1:
             problems.append(("became_dates_differ", f"{number}: {sorted(dates)}"))
@@ -207,7 +215,7 @@ def tally(bills):
     return members, totals
 
 
-def compare_with_stats(stats, members, totals, per_type):
+def compare_with_stats(stats, members, totals, per_type, set_aside):
     """Check 3b: a list of problem strings."""
     problems = []
     summary = stats.get("summary") or {}
@@ -247,6 +255,10 @@ def compare_with_stats(stats, members, totals, per_type):
             problems.append(f"verification {bill_type}: file says listed {got.get('listed')} parsed {got.get('parsed')}, zip holds {count}")
     if (stats.get("verification") or {}).get("complete") is not True:
         problems.append("verification.complete is not true")
+    aside = sorted((x.get("bill"), x.get("type"), x.get("number"))
+                   for x in (stats.get("verification") or {}).get("laws_set_aside") or [])
+    if aside != sorted(set_aside):
+        problems.append(f"verification laws_set_aside: file {aside} vs tally {sorted(set_aside)}")
     return problems
 
 
@@ -282,6 +294,8 @@ def main(argv=None):
     unparsed, disagree, evidence = [], [], []
     classes = collections.Counter()
     bills, per_type, listing_problems = [], {}, []
+    confirmed = collections.defaultdict(list)   # (law type, number) -> bills whose files say it twice
+    set_aside = []                              # (bill, law type, number): named by one half of the evidence
 
     for bill_type in TYPES:
         names = set()
@@ -297,6 +311,10 @@ def main(argv=None):
                 unparsed.append(f"{name}: parser returned nothing")
                 continue
             bills.append(mine)
+            label = f"{mine['type']}{mine['number']}"
+            for law in mine["laws"]:
+                confirmed[law].append(label)
+            set_aside += [(label, kind, number) for kind, number in mine["set_aside"]]
             if name != f"BILLSTATUS-{mine['congress']}{mine['type']}{mine['number']}.xml":
                 disagree.append((name, [("file_name_differs_from_contents", f"{mine['type']} {mine['number']}")]))
                 classes["check1:file_name_differs_from_contents"] += 1
@@ -320,10 +338,23 @@ def main(argv=None):
                 f"only in listing {sorted(listed - names)[:5]}, only in zip {sorted(names - listed)[:5]}"
             )
 
+    # Check 2, across files: what was set aside must be explained, and a law belongs to one bill.
+    accepted = []
+    for label, kind, number in set_aside:
+        if confirmed.get((kind, number)):
+            accepted.append(f"{label}: {kind} {number} set aside, confirmed on {', '.join(confirmed[(kind, number)])}")
+        else:
+            evidence.append((label, [("law_evidence_no_bill_confirms", f"{kind} {number}")]))
+            classes["check2:law_evidence_no_bill_confirms"] += 1
+    for (kind, number), holders in sorted(confirmed.items()):
+        if len(holders) > 1:
+            evidence.append((holders[0], [("law_confirmed_on_two_bills", f"{kind} {number}: {holders}")]))
+            classes["check2:law_confirmed_on_two_bills"] += 1
+
     members, totals = tally(bills)
     if os.path.exists(stats_path):
         with open(stats_path, encoding="utf-8") as f:
-            stats_problems = compare_with_stats(json.load(f), members, totals, per_type)
+            stats_problems = compare_with_stats(json.load(f), members, totals, per_type, set_aside)
     else:
         stats_problems = [f"no stats file at {stats_path}"]
 
@@ -334,7 +365,10 @@ def main(argv=None):
           f"({totals['public_laws']} public, {totals['private_laws']} private), "
           f"{totals['bills_without_sponsor']} bills without a sponsor, {len(members)} member rows")
     print(f"check 1, parser vs second reader: agree {len(bills) - len(disagree)} | disagree {len(disagree)}")
-    print(f"check 2, <laws> vs 'Became ... Law' actions: agree {len(bills) - len(evidence)} | disagree {len(evidence)}")
+    print(f"check 2, evidence for each law: {totals['total_laws']} laws confirmed twice | "
+          f"set aside and explained {len(accepted)} | problems {len(evidence)}")
+    for line in accepted[: args.show]:
+        print(f"  {line}")
     for kind, count in sorted(classes.items()):
         print(f"  {count:6d}  {kind}")
     for name, problems in (disagree + evidence)[: args.show]:

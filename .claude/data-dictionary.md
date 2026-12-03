@@ -2,7 +2,7 @@
 
 Structure of the durable datasets in this repo. Check here before profiling; if this file and the data disagree, verify, fix the entry and say so. Totals and their ground truth are in `docs/il-103-load-report.md` and `docs/il-data-fix-report.md`.
 
-Only the Illinois tables are recorded so far. The Congress tables in the same file (`bills`, `bill_cosponsors`, `legislators`, `laws`, `cache_metadata`) have no entry yet.
+The Illinois tables and the new Congress stats files are recorded. The old Congress tables in the database (`bills`, `bill_cosponsors`, `legislators`, `laws`, `cache_metadata`) have no entry; they belong to the API build that `.claude/plans/congress-pipeline.md` step 6 retires.
 
 ## il_bills
 - **Where:** `backend/congress_stats.db` (SQLite, committed; path set by `IL_DATABASE_PATH`) · **Format:** SQLite table
@@ -56,3 +56,22 @@ Only the Illinois tables are recorded so far. The Congress tables in the same fi
 - **Rows:** 2 (one per session) · **Grain:** one row per General Assembly
 - **Columns:** `ga_session` (INTEGER), `last_full_refresh` (INTEGER), `total_bills`, `total_laws`, `total_members`, `unmatched_sponsors` (INTEGER), `stats_json` (TEXT, the full stats payload)
 - **Quirks:** the same payload is written to `cache/illinois/il_stats_{session}.json`. The stats route (`load_il_cache`) reads that file first and this table only as a fallback
+
+## Congress stats file
+- **Where:** `cache/congress/stats_<N>.json` (committed; folder set by `CONGRESS_CACHE_DIR`) · **Format:** JSON, one file per Congress, written with one-space indent so nightly changes diff by line
+- **Rows:** 555 rows for the 119th (as of 2026-12-03); only the 119th exists so far · **Grain:** one row per member per chamber per Congress
+- **Columns (each row):** `bioguideId` (text), `sponsorName` (text, GovInfo's `fullName`, e.g. "Rep. Johnson, Mike [R-LA-4]"), `party`, `state`, `chamber` (`House` or `Senate`), `sponsored_total` and `primary_sponsor_total` (int, always equal), `cosponsor_total`, `original_cosponsor_total`, `enacted_total`, `public_law_count`, `private_law_count` (int)
+- **Other top-level keys:** `congress` (int); `generated_at` (Unix seconds, moves only on a rebuild); `summary` (`total_legislators` = distinct Bioguide ids, `total_bills`, `total_laws`, `public_laws`, `private_laws`, `bills_without_sponsor`); `verification` (`complete`, `verified_at` ISO UTC, `types.<hr|s|hjres|sjres>.listed/parsed/zip_modified`, `checks`, `member_conflicts`, `laws_set_aside`)
+- **Natural key:** (`bioguideId`, `chamber`) — unique in the 119th, checked by `reconcile_congress.py` check 3b on 2026-12-03. `bioguideId` alone is not unique: a member who served in both chambers has two rows (1 member in the 119th)
+- **Joins:** none stored. Bill-level data is not kept; totals are re-derived from the raw zips below
+- **Quirks:** counts cover hr, s, hjres and sjres only (D-040). Name, party and state are those on the member's most recent bill in that chamber. A law is counted only when the bill file names it twice (D-053). `enacted_total` = `public_law_count` + `private_law_count`. `verified_at` moves every night the listing still matches; `generated_at` does not (D-049)
+- **Provenance / refresh:** `backend/refresh_congress.py --congress N` (`congress_stats.build_congress_stats`). Not yet scheduled; the nightly job is step 7 of the plan
+
+## GovInfo raw files
+- **Where:** `data/govinfo/<N>/` on Devin's Mac (ignored by git, not pushed; folder set by `GOVINFO_RAW_DIR`) · **Format:** four zips of XML, four JSON listings, one JSON stamps file per Congress
+- **Rows:** 17,440 bill files for the 119th (hr 11,177; s 5,820; hjres 222; sjres 221; as of 2026-12-03), about 49 MB zipped · **Grain:** one XML file per bill or joint resolution, exactly as GovInfo served it
+- **Columns:** `BILLSTATUS-<N>-<type>.zip` holds `BILLSTATUS-<N><type><number>.xml`, flat; `listing-<type>.json` is GovInfo's listing as served (`files[]` with `justFileName`, `formattedLastModifiedTime`, `link`, `size`); `stamps.json` maps each zip name to GovInfo's timestamp and holds `listings_read_at`
+- **Natural key:** file name inside the zip = (Congress, type, number) — equal to the file's own `congress`, `type`, `number` for all 17,440 (checker check 1, 2026-12-03)
+- **Joins:** listing to zip by file name (1:1, checker check 3a)
+- **Quirks:** each file is `billStatus` version 3.0.0; sponsors, cosponsors, laws and actions of the bill are direct children of `<bill>`, while amendments carry their own `sponsors`, `cosponsors` and `actions`. A cosponsor who withdrew has `sponsorshipWithdrawnDate` and may appear a second time without it. Files can be wrong: H.R. 766 names a law that is S. 766's (D-053). Congresses before the 119th are not profiled yet
+- **Provenance / refresh:** written by `congress_stats.build_congress_stats` when it downloads a zip on this machine; a zip is requested only when GovInfo's timestamp differs from `stamps.json`. Simple and concurrent resolutions are not downloaded. No backup outside this Mac; all of it can be downloaded again
