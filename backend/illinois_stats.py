@@ -1190,12 +1190,17 @@ def _build_roster(
     "Still a current member" is decided by seat, not spelling (ILGA respells sitting
     members, e.g. "Dan Ugaste" -> "Daniel J. Ugaste"): the name, after alias mapping,
     matched within its chamber against the current roster must resolve to a member in
-    the same district.
+    the same district. A seeded entry is dropped only when its exact name holds that
+    seat, so a namesake successor (Scott M. -> Stacy M. Bennett) does not swallow it.
     """
     current_matcher = ILNameMatcher(current)
 
-    def holds_seat(member: Dict[str, Any]) -> bool:
-        match = current_matcher.match(_alias(member["name"], aliases), member["chamber"])
+    def holds_seat(member: Dict[str, Any], exact: bool = False) -> bool:
+        name = _alias(member["name"], aliases)
+        if exact:
+            match = current_matcher.lookup_exact.get((member["chamber"], normalize_name(name)))
+        else:
+            match = current_matcher.match(name, member["chamber"])
         return match is not None and match["district"] == member["district"]
 
     roster = [dict(m, is_former=False) for m in current]
@@ -1207,9 +1212,9 @@ def _build_roster(
         seeded.append(dict(m, first_name=first, last_name=last, title=None))
 
     taken = set()  # (chamber, name) of former entries already added
-    for m in seeded + stored:
+    for is_seeded, m in [(True, m) for m in seeded] + [(False, m) for m in stored]:
         key = (m["chamber"], normalize_name(_alias(m["name"], aliases)))
-        if key in taken or holds_seat(m):
+        if key in taken or holds_seat(m, exact=is_seeded):
             continue
         taken.add(key)
         former = {field: m.get(field) for field in ROSTER_FIELDS}
@@ -1520,4 +1525,5 @@ def get_available_sessions() -> List[Dict[str, Any]]:
     return [
         {"session": 104, "years": "2025-2026", "current": True},
         {"session": 103, "years": "2023-2024", "current": False},
+        {"session": 102, "years": "2021-2022", "current": False},
     ]

@@ -33,5 +33,24 @@
       {"name": "Dale Fowler", "chamber": "senate", "district": 59, "party": "R"},
       {"name": "Dan McConchie", "chamber": "senate", "district": 26, "party": "R"}
     ]
+  },
+  "102": {
+    "aliases": {},
+    "former_members": [
+      {"name": "André Thapedi", "chamber": "house", "district": 32, "party": "D"},
+      {"name": "Deb Conroy", "chamber": "house", "district": 46, "party": "D"},
+      {"name": "Delia C. Ramirez", "chamber": "house", "district": 4, "party": "D"},
+      {"name": "John C. D'Amico", "chamber": "house", "district": 15, "party": "D"},
+      {"name": "Keith P. Sommer", "chamber": "house", "district": 88, "party": "R"},
+      {"name": "Michael J. Madigan", "chamber": "house", "district": 22, "party": "D"},
+      {"name": "Mike Murphy", "chamber": "house", "district": 99, "party": "R"},
+      {"name": "Tim Butler", "chamber": "house", "district": 87, "party": "R"},
+      {"name": "Antonio Muñoz", "chamber": "senate", "district": 1, "party": "D"},
+      {"name": "John Connor", "chamber": "senate", "district": 43, "party": "D"},
+      {"name": "Melinda Bush", "chamber": "senate", "district": 31, "party": "D"},
+      {"name": "Rachelle Crowe", "chamber": "senate", "district": 56, "party": "D"},
+      {"name": "Thomas Cullerton", "chamber": "senate", "district": 23, "party": "D"},
+      {"name": "Scott M. Bennett", "chamber": "senate", "district": 52, "party": "D"}
+    ]
   }
 }

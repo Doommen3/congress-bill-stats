@@ -750,6 +750,27 @@ class TestRoster:
         assert {fred["memberId"], alice["memberId"]} <= ids
         assert any({l["source"], l["target"]} == {fred["memberId"], alice["memberId"]} for l in network["links"])
 
+    def test_seeded_former_member_whose_seat_went_to_a_namesake(self, ilga):
+        # The 102nd: Sen. Scott M. Bennett's seat was held at session end by Stacy M. Bennett.
+        # Same surname, same district, two people; the seed says which one left.
+        before = row(run_refresh(ilga), "Bob Brown")["primary_sponsor_total"]
+        ilga.overrides.write_text(json.dumps({"104": {"former_members": [
+            {"name": "Barry Brown", "chamber": "house", "district": 2, "party": "R"},   # Bob Brown now sits in district 2
+            {"name": "Alice Adams", "chamber": "house", "district": 1, "party": "D"},   # a stale seed: she still sits
+        ]}}), encoding="utf-8")
+        ilga.put("10400HB0005.xml", bill_xml(
+            "Rep. Barry Brown", [("1/9/2025", "House", "Filed with the Clerk by Rep. Barry Brown")]
+        ), "2/1/2025 11:21 PM")
+
+        stats = run_refresh(ilga)
+
+        barry = row(stats, "Barry Brown")
+        assert barry["former"] is True and barry["district"] == 2
+        assert barry["primary_sponsor_total"] == 1                               # his bill is his ...
+        assert row(stats, "Bob Brown")["primary_sponsor_total"] == before        # ... and not his successor's
+        alices = [r for r in stats["rows"] if r["sponsorName"] == "Alice Adams"]
+        assert len(alices) == 1 and not alices[0]["former"]                      # the same full name in the seat is the same person
+
     def test_member_who_changed_chamber_gets_one_row_per_chamber(self, ilga):
         ilga.overrides.write_text(json.dumps({"104": {
             "former_members": [{"name": "Pat Mover", "chamber": "house", "district": 7, "party": "R"}],
