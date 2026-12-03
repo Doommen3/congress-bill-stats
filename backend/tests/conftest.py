@@ -15,4 +15,5 @@ os.environ["DATABASE_PATH"] = os.path.join(_TMP, "test.db")
 os.environ["IL_DATABASE_PATH"] = os.path.join(_TMP, "il_test.db")
 os.environ["CACHE_DIR"] = os.path.join(_TMP, "cache")
 os.environ["IL_CACHE_DIR"] = os.path.join(_TMP, "cache", "illinois")
+os.environ["IL_RAW_DIR"] = os.path.join(_TMP, "ilga_raw")
 os.environ["IL_REQUEST_DELAY"] = "0"

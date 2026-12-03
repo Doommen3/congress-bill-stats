@@ -4,7 +4,10 @@ store them, and rebuild the stats file the site serves. Writes nothing when ILGA
 has nothing new.
 
 Usage (from the repo root):
-    python backend/refresh_illinois.py [--session 104] [--full]
+    python backend/refresh_illinois.py [--session 104] [--full] [--offline]
+
+A bill file is requested from ILGA only when the copy kept in data/ilga/ is missing
+or older than ILGA's. --offline requests nothing and rebuilds from the kept files.
 
 Exit status is 0 on success and 1 on any error (the traceback is printed).
 """
@@ -20,7 +23,11 @@ def main(argv=None) -> int:
     parser.add_argument("--session", type=int, default=104, help="GA session number (default: 104)")
     parser.add_argument(
         "--full", action="store_true",
-        help="re-fetch every bill file, not only new or changed ones (needed for alias changes to reach stored bills)",
+        help="re-parse every bill file, not only new or changed ones (needed for alias changes to reach stored bills)",
+    )
+    parser.add_argument(
+        "--offline", action="store_true",
+        help="request nothing from ILGA: use the member files, bill list and bill files kept in data/ilga/",
     )
     args = parser.parse_args(argv)
 
@@ -34,7 +41,7 @@ def main(argv=None) -> int:
             with open(illinois_stats.il_cache_path(args.session), encoding="utf-8") as f:
                 before = json.load(f).get("generated_at")
 
-        stats = illinois_stats.build_il_stats(args.session, incremental=not args.full)
+        stats = illinois_stats.build_il_stats(args.session, incremental=not args.full, offline=args.offline)
     except Exception:
         traceback.print_exc()
         return 1

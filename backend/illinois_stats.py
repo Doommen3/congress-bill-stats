@@ -32,6 +32,8 @@ _REPO_ROOT = os.path.dirname(_BACKEND_DIR)
 
 IL_FTP_ROOT = os.environ.get("IL_FTP_ROOT", "https://ilga.gov/ftp")
 IL_CACHE_DIR = os.environ.get("IL_CACHE_DIR", os.path.join(_REPO_ROOT, "cache", "illinois"))
+# ILGA's raw files, kept on disk (ignored by git) so a file we hold unchanged is never requested again.
+IL_RAW_DIR = os.environ.get("IL_RAW_DIR", os.path.join(_REPO_ROOT, "data", "ilga"))
 IL_ROSTER_OVERRIDES_PATH = os.environ.get(
     "IL_ROSTER_OVERRIDES_PATH", os.path.join(_BACKEND_DIR, "il_roster_overrides.json")
 )
@@ -173,16 +175,14 @@ def il_http_get(url: str, timeout: Tuple[int, int] = (15, 45)) -> requests.Respo
     raise RuntimeError("ILGA FTP unavailable after retries.")
 
 
-def il_fetch_xml(url: str) -> str:
-    """Fetch XML content from URL, stripping BOM if present."""
-    resp = il_http_get(url)
+def _decode_xml(raw: bytes) -> str:
+    """Decode an ILGA XML file, stripping BOM if present."""
     # Try UTF-8 first, fall back to Latin-1 for files with accented characters
     try:
-        content = resp.content.decode('utf-8-sig')
+        return raw.decode('utf-8-sig')
     except UnicodeDecodeError:
         # Some ILGA files contain Latin-1 encoded characters (e.g., accented names)
-        content = resp.content.decode('latin-1')
-    return content
+        return raw.decode('latin-1')
 
 
 def il_fetch_directory_listing(url: str) -> Dict[str, str]:
@@ -928,13 +928,47 @@ def _get_text(element, path: str) -> Optional[str]:
 # Data Fetching
 # =======================
 class ILDataFetcher:
-    """Handles fetching XML data from ILGA FTP."""
+    """
+    Reads ILGA's XML files. Every file requested from ILGA is kept under
+    IL_RAW_DIR/<session>/, and stamps.json there records ILGA's timestamp for each
+    kept bill file, so a bill file we hold unchanged is read from disk, not requested.
+    With offline=True nothing is requested: members, the bill list and bills all come
+    from the kept files.
+    """
 
-    def __init__(self, ga_session: int = 104):
+    def __init__(self, ga_session: int = 104, offline: bool = False):
         self.ga_session = ga_session
         self.session_str = str(ga_session)
+        self.offline = offline
         self.members_url = f"{IL_FTP_ROOT}/Members"
         self.bills_url = f"{IL_FTP_ROOT}/legislation/{ga_session}/BillStatus/XML"
+        self.raw_dir = os.path.join(IL_RAW_DIR, str(ga_session))
+        self.stamps_path = os.path.join(self.raw_dir, "stamps.json")
+        self.stamps: Dict[str, str] = {}  # bill filename -> ILGA's timestamp of our kept copy
+        self.stamps_changed = False
+        if os.path.exists(self.stamps_path):
+            with open(self.stamps_path, encoding="utf-8") as f:
+                self.stamps = json.load(f)
+
+    def _read(self, url: str, path: str) -> str:
+        """A file's text: requested from ILGA and kept at path, or read from path when offline."""
+        if self.offline:
+            with open(path, "rb") as f:
+                return _decode_xml(f.read())
+        raw = il_http_get(url).content
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(raw)
+        return _decode_xml(raw)
+
+    def save_stamps(self) -> None:
+        """Write stamps.json if a kept bill file changed since it was last written."""
+        if not self.stamps_changed:
+            return
+        self.stamps_changed = False
+        with open(self.stamps_path, "w", encoding="utf-8") as f:
+            json.dump(dict(self.stamps), f, indent=0, sort_keys=True)  # a copy: workers add entries
+            f.write("\n")
 
     def fetch_members(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         """Fetch both House and Senate member XMLs."""
@@ -944,7 +978,7 @@ class ILDataFetcher:
         # Fetch House members
         house_url = f"{self.members_url}/{self.ga_session}HouseMembers.xml"
         try:
-            house_xml = il_fetch_xml(house_url)
+            house_xml = self._read(house_url, os.path.join(self.raw_dir, f"{self.ga_session}HouseMembers.xml"))
             house_members = parse_members_xml(house_xml, "house", self.ga_session)
             print(f"[il_fetch] Fetched {len(house_members)} House members", flush=True)
         except Exception as e:
@@ -953,7 +987,7 @@ class ILDataFetcher:
         # Fetch Senate members
         senate_url = f"{self.members_url}/{self.ga_session}SenateMembers.xml"
         try:
-            senate_xml = il_fetch_xml(senate_url)
+            senate_xml = self._read(senate_url, os.path.join(self.raw_dir, f"{self.ga_session}SenateMembers.xml"))
             senate_members = parse_members_xml(senate_xml, "senate", self.ga_session)
             print(f"[il_fetch] Fetched {len(senate_members)} Senate members", flush=True)
         except Exception as e:
@@ -964,7 +998,7 @@ class ILDataFetcher:
     def fetch_bill_list(self) -> Dict[str, str]:
         """Get {bill XML filename: ILGA's timestamp for it} from the directory listing, HB and SB only."""
         try:
-            files = il_fetch_directory_listing(self.bills_url)
+            files = self.stamps if self.offline else il_fetch_directory_listing(self.bills_url)
             # Filter to HB and SB files only (exclude amendments, resolutions, etc. for now)
             bill_files = {f: stamp for f, stamp in files.items() if BILL_FILE_PATTERN.match(f)}
             print(f"[il_fetch] Found {len(bill_files)} bill XML files", flush=True)
@@ -973,11 +1007,26 @@ class ILDataFetcher:
             print(f"[il_fetch] Error fetching bill list: {e}", flush=True)
             return {}
 
-    def fetch_bill(self, filename: str) -> Optional[Dict[str, Any]]:
-        """Fetch and parse a single bill XML."""
+    def has_current(self, filename: str, stamp: str) -> bool:
+        """True when our kept copy of a bill file carries ILGA's timestamp `stamp`."""
+        return self.stamps.get(filename) == stamp and os.path.exists(os.path.join(self.raw_dir, "bills", filename))
+
+    def fetch_bill(self, filename: str, stamp: str) -> Optional[Dict[str, Any]]:
+        """
+        Parse a single bill XML. stamp is ILGA's current timestamp for the file: our
+        kept copy is used when it carries that timestamp, otherwise the file is
+        requested and the kept copy replaced.
+        """
         url = f"{self.bills_url}/{filename}"
+        path = os.path.join(self.raw_dir, "bills", filename)
         try:
-            xml_content = il_fetch_xml(url)
+            if self.has_current(filename, stamp):
+                with open(path, "rb") as f:
+                    xml_content = _decode_xml(f.read())
+            else:
+                xml_content = self._read(url, path)
+                self.stamps[filename] = stamp
+                self.stamps_changed = True
             return parse_bill_xml(xml_content, filename, self.ga_session)
         except Exception as e:
             print(f"[il_fetch] Error fetching bill {filename}: {e}", flush=True)
@@ -1258,7 +1307,7 @@ def _fetch_and_store_bills(
     stored, failed = 0, 0
     batch: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=IL_MAX_WORKERS) as pool:
-        futures = {pool.submit(fetcher.fetch_bill, f): f for f in filenames}
+        futures = {pool.submit(fetcher.fetch_bill, f, listing[f]): f for f in filenames}
         for fut in as_completed(futures):
             bill = fut.result()
             if not bill:
@@ -1270,25 +1319,33 @@ def _fetch_and_store_bills(
             batch.append(bill)
             if len(batch) >= 100:  # store as we go so a long run keeps its progress
                 il_db.save_il_bills_batch(ga_session, batch)
+                fetcher.save_stamps()
                 stored += len(batch)
                 batch = []
     if batch:
         il_db.save_il_bills_batch(ga_session, batch)
         stored += len(batch)
+    fetcher.save_stamps()
     print(f"[il_build] Stored {stored} bills, {failed} failed (left stale for the next run)", flush=True)
     return stored
 
 
-def build_il_stats(ga_session: int, incremental: bool = True) -> Dict[str, Any]:
+def build_il_stats(ga_session: int, incremental: bool = True, offline: bool = False) -> Dict[str, Any]:
     """
     Refresh one GA session from ILGA, store it and return its stats.
 
-    Fetches only bill files whose listing timestamp differs from the stored one (every
-    file when incremental=False), at most IL_MAX_FETCH_PER_RUN per run (0 = no cap).
+    Processes only bill files whose listing timestamp differs from the stored one (every
+    file when incremental=False), requesting at most IL_MAX_FETCH_PER_RUN from ILGA per
+    run (0 = no cap).
     Writes nothing, and returns the stored stats, when nothing changed.
+
+    A bill file is requested from ILGA only when our kept copy (IL_RAW_DIR) is missing
+    or older than ILGA's; incremental=False therefore re-parses kept files. With
+    offline=True no request is made at all, and the run refuses to start if a kept
+    file is older than the version the database already holds.
     """
     print(f"[il_build] Starting refresh for IL GA session {ga_session} (incremental={incremental})", flush=True)
-    fetcher = ILDataFetcher(ga_session)
+    fetcher = ILDataFetcher(ga_session, offline=offline)
 
     # 1. Members. Refuse to run on a broken member file, before any write.
     house_members, senate_members = fetcher.fetch_members()
@@ -1313,13 +1370,23 @@ def build_il_stats(ga_session: int, incremental: bool = True) -> Dict[str, Any]:
     matcher = ILNameMatcher(roster)
 
     # 4. Files to fetch: changed or not stored, sorted, capped
+    stored_stamps = {b["bill_id"]: b.get("source_modified") for b in il_db.get_all_bills_for_session(ga_session)}
+    if offline:  # kept files are local; the database may have moved on (the nightly job) since they were kept
+        behind = [f for f, stamp in listing.items() if stored_stamps.get(_bill_id_for_file(f, ga_session)) not in (None, stamp)]
+        if behind:
+            raise RuntimeError(
+                f"IL GA {ga_session}: {len(behind)} kept bill files are older than the database "
+                f"(first: {behind[0]}); run without --offline to request them; nothing written"
+            )
     if not incremental:
         il_db.clear_il_source_modified(ga_session)
-    stored_stamps = {b["bill_id"]: b.get("source_modified") for b in il_db.get_all_bills_for_session(ga_session)}
+        stored_stamps = {}
     stale = sorted(f for f, stamp in listing.items() if stored_stamps.get(_bill_id_for_file(f, ga_session)) != stamp)
     print(f"[il_build] {len(listing)} bill files listed, {len(stale)} new or changed", flush=True)
-    if IL_MAX_FETCH_PER_RUN > 0:
-        stale = stale[:IL_MAX_FETCH_PER_RUN]
+    if IL_MAX_FETCH_PER_RUN > 0:  # the cap is on requests to ILGA, not on re-parsing kept files
+        to_request = [f for f in stale if not fetcher.has_current(f, listing[f])]
+        deferred = set(to_request[IL_MAX_FETCH_PER_RUN:])
+        stale = [f for f in stale if f not in deferred]
 
     # 5. Fetch, parse, map aliases, store
     stored_count = _fetch_and_store_bills(ga_session, fetcher, stale, listing, aliases, matcher)

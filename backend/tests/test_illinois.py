@@ -770,9 +770,9 @@ class TestILAPIEndpoints:
 class TestIntegration:
     """Integration tests with mocked HTTP."""
 
-    @patch("illinois_stats.il_fetch_xml")
+    @patch("illinois_stats.il_http_get")
     @patch("illinois_stats.il_fetch_directory_listing")
-    def test_full_flow_mocked(self, mock_dir, mock_xml):
+    def test_full_flow_mocked(self, mock_dir, mock_get):
         """Test complete data flow with mocked ILGA responses."""
         # Mock member XML
         member_xml = """<?xml version="1.0"?>
@@ -798,7 +798,7 @@ class TestIntegration:
         """
 
         mock_dir.return_value = ["10400HB0001.xml"]
-        mock_xml.side_effect = [member_xml, member_xml, bill_xml]
+        mock_get.side_effect = [MagicMock(content=x.encode("utf-8")) for x in (member_xml, member_xml, bill_xml)]
 
         from illinois_stats import ILDataFetcher, ILNameMatcher
 

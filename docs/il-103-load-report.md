@@ -25,7 +25,7 @@ Every stored bill has a primary sponsor matched to a member. The stats file's sp
 - Every other ILGA request in this work was at least 10 seconds after the one before: 8 while reading ILGA's rules and folder listings, and 1 for the Public Acts listing.
 - From here on every ILGA request is paced (D-024). The fetcher enforces this in `il_http_get` (D-027).
 
-The raw files are in `.il_mirror/` at the repo root (56 MB, ignored by git), with `download.log` and `download_missing.log`. The database was built from that folder over a local web server, so builds and rebuilds contacted ILGA zero times.
+The raw files are kept in `data/ilga/103/` on Devin's Mac, with ILGA's timestamp for each in `stamps.json`. Git ignores that folder and the files are not pushed (D-037). The download logs (`download.log`, `download_missing.log`) are in `.il_mirror/` at the repo root, which git ignores. The database was built from the downloaded files, so builds and rebuilds contacted ILGA zero times; `python backend/refresh_illinois.py --session 103 --full --offline` repeats the build from the kept files.
 
 ## Checks
 
@@ -80,7 +80,7 @@ How sure:
 
 ## Open items
 
-- **The 104th is missing two Public Acts for the same reason as fix 1**: SB 2510 (PA 104-0003) and HB 111 (PA 104-0464), both logged as item/reduction vetoes. I found them in the earlier local copy of the 104th files. The 104th shows 852 laws and should show 854. The parser fix reaches a bill only when its row is stored again, and I did not touch the 104th. A full rebuild of the 104th from that local copy would fix it without contacting ILGA, but the copy is in a temporary folder and will not survive a reboot.
+- **Resolved: the 104th was missing two Public Acts for the same reason as fix 1**: SB 2510 (PA 104-0003) and HB 111 (PA 104-0464), both logged as item/reduction vetoes. On Devin's decision (D-036) the 104th was rebuilt with `python backend/refresh_illinois.py --session 104 --full --offline`, which made no request to ILGA. Those two bills are the only rows that changed; the 104th now holds 854 laws, numbered 104-0001 to 104-0854 with no gaps, and the 103rd is unchanged. The count was not compared with ILGA's Public Acts listing for the 104th, to avoid a request; the session is still running, and the nightly job picks up later acts.
 - **Check 2's limit of 60** was tuned on the 104th. It needs a decision: raise it for a completed session, or keep it and accept exit 1 on the 103rd.
 - **Not collected**, as in the 104th: resolutions, appointment messages and executive orders (3,465 files in the 103rd folder).
 - **The nightly job** refreshes the 104th only. The 103rd is static; its files were last changed on 2025-07-01.

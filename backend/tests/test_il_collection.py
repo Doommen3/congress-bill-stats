@@ -311,6 +311,7 @@ def ilga(tmp_path, monkeypatch):
     monkeypatch.setattr(il, "il_http_get", fake.get)
     monkeypatch.setattr(il, "IL_CACHE_DIR", str(cache_dir))
     monkeypatch.setattr(il, "IL_ROSTER_OVERRIDES_PATH", str(overrides))
+    monkeypatch.setattr(il, "IL_RAW_DIR", str(tmp_path / "raw"))
     monkeypatch.setattr(il, "IL_REQUEST_DELAY", 0)
     monkeypatch.setattr(il, "IL_MAX_WORKERS", 1)
     monkeypatch.setattr(il, "IL_MAX_FETCH_PER_RUN", 0)
@@ -480,6 +481,105 @@ class TestRefresh:
         # An unknown name is reported, not turned into a legislator.
         assert not [r for r in stats["rows"] if "Nobody" in r["sponsorName"]]
         assert db_bill("104-hb-9")["sponsor_member_id"] is None
+
+
+# =======================
+# Raw files: kept, and never requested twice
+# =======================
+class TestRawFiles:
+    """Raw ILGA files are kept, and a file we hold unchanged is never requested again."""
+
+    def raw(self, tmp_path, name):
+        return tmp_path / "raw" / "104" / name
+
+    def test_fetched_files_are_kept_with_ilgas_timestamps(self, ilga, tmp_path):
+        run_refresh(ilga)
+
+        assert self.raw(tmp_path, "bills/10400HB0001.xml").read_bytes() == HB1
+        assert self.raw(tmp_path, "104HouseMembers.xml").read_bytes() == members_xml(ilga.house)
+        assert self.raw(tmp_path, "104SenateMembers.xml").read_bytes() == members_xml(ilga.senate)
+        stamps = json.loads(self.raw(tmp_path, "stamps.json").read_text(encoding="utf-8"))
+        assert stamps == {
+            "10400HB0001.xml": "8/1/2025 11:21 PM",
+            "10400HB0002.xml": "2/7/2026 11:21 PM",
+            "10400SB0001.xml": "1/20/2025 11:21 PM",
+        }
+
+    def test_full_run_reparses_kept_files_without_requesting_them(self, ilga):
+        run_refresh(ilga)
+        ilga.calls.clear()
+
+        stats = il.build_il_stats(104, incremental=False)
+
+        assert ilga.bill_fetches() == []
+        assert stats["summary"]["total_bills"] == 3
+        assert db_bill("104-hb-1")["source_modified"] == "8/1/2025 11:21 PM"
+
+    def test_only_a_changed_file_is_requested_and_its_kept_copy_replaced(self, ilga, tmp_path):
+        run_refresh(ilga)
+        ilga.put("10400HB0002.xml", HB2_UPDATED, "3/1/2026 11:21 PM")
+        ilga.calls.clear()
+
+        il.build_il_stats(104, incremental=False)
+
+        assert ilga.bill_fetches() == ["10400HB0002"]
+        assert self.raw(tmp_path, "bills/10400HB0002.xml").read_bytes() == HB2_UPDATED
+        stamps = json.loads(self.raw(tmp_path, "stamps.json").read_text(encoding="utf-8"))
+        assert stamps["10400HB0002.xml"] == "3/1/2026 11:21 PM"
+
+    def test_a_kept_file_that_has_gone_missing_is_requested_again(self, ilga, tmp_path):
+        run_refresh(ilga)
+        self.raw(tmp_path, "bills/10400SB0001.xml").unlink()
+        ilga.calls.clear()
+
+        il.build_il_stats(104, incremental=False)
+
+        assert ilga.bill_fetches() == ["10400SB0001"]
+
+    def test_fetch_cap_limits_requests_not_reparsing_of_kept_files(self, ilga, monkeypatch):
+        run_refresh(ilga)
+        ilga.put("10400HB0003.xml", HB2, "4/1/2026 11:21 PM")
+        ilga.put("10400HB0004.xml", HB2, "4/2/2026 11:21 PM")
+        monkeypatch.setattr(il, "IL_MAX_FETCH_PER_RUN", 1)
+        ilga.calls.clear()
+
+        il.build_il_stats(104, incremental=False)
+
+        assert ilga.bill_fetches() == ["10400HB0003"]  # one request, the cap
+        for kept in ("104-hb-1", "104-hb-2", "104-sb-1"):  # all three kept files re-parsed
+            assert db_bill(kept)["source_modified"]
+        assert db_bill("104-hb-4") is None  # left for the next run
+
+    def test_offline_run_makes_no_request_at_all(self, ilga):
+        online = run_refresh(ilga)
+        ilga.calls.clear()
+
+        offline = il.build_il_stats(104, incremental=False, offline=True)
+
+        assert ilga.calls == []
+        assert offline["summary"] == online["summary"]
+        assert [r["memberId"] for r in offline["rows"]] == [r["memberId"] for r in online["rows"]]
+
+    def test_offline_run_refuses_kept_files_older_than_the_database(self, ilga):
+        run_refresh(ilga)
+        # The database moved on (a nightly run elsewhere); our kept copy of HB 2 did not.
+        conn = sqlite3.connect(il_db.DB_PATH)
+        conn.execute("UPDATE il_bills SET source_modified = '9/9/2026 11:21 PM' WHERE bill_id = '104-hb-2'")
+        conn.commit()
+        conn.close()
+        before = fingerprints()
+        ilga.calls.clear()
+
+        with pytest.raises(RuntimeError, match="older than the database"):
+            il.build_il_stats(104, incremental=False, offline=True)
+
+        assert fingerprints() == before
+        assert ilga.calls == []
+
+    def test_offline_run_with_nothing_kept_fails_before_writing(self, ilga):
+        with pytest.raises(RuntimeError):
+            il.build_il_stats(104, offline=True)
+        assert ilga.calls == []
 
 
 # =======================
@@ -751,7 +851,7 @@ class TestIsolation:
     def test_suite_does_not_point_at_repo_data(self):
         import main
 
-        for path in (il.IL_CACHE_DIR, main.CACHE_DIR, os.environ["DATABASE_PATH"], il_db.DB_PATH):
+        for path in (il.IL_CACHE_DIR, il.IL_RAW_DIR, main.CACHE_DIR, os.environ["DATABASE_PATH"], il_db.DB_PATH):
             assert not os.path.abspath(path).startswith(REPO + os.sep), path
 
     def test_illinois_database_does_not_follow_the_congress_setting(self):
