@@ -269,7 +269,7 @@ function renderIllinois() {
     const bipartisanTotal = r.bipartisan_total || 0;
     return `
     <tr>
-      <td>${r.sponsorName || '—'}</td>
+      <td>${r.sponsorName || '—'}${r.former ? ' (former)' : ''}</td>
       <td>${(r.chamber || '—').replace(/^\w/, c => c.toUpperCase())}</td>
       <td>${r.party || '—'}</td>
       <td class="right">${r.district || '—'}</td>

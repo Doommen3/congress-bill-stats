@@ -28,7 +28,7 @@ Legislative Bill Stats answers a simple question with hard data: which legislato
 - **Cosponsorship network graph** — an interactive D3.js force-directed visualization of cosponsorship relationships, with zoom, label toggles, and a minimum-connections threshold.
 - **Activity timeline** — a Chart.js timeline of legislative activity over the session.
 - **CSV export** — download the current ranked view (Congress or Illinois) as a CSV file.
-- **On-disk caching with background refresh** — first load of a session ingests the full dataset; subsequent loads serve cached results while updates run in the background.
+- **On-disk caching with background refresh** — for Congress, the first load of a session ingests the full dataset and later loads serve cached results while updates run in the background; Illinois data is refreshed by a separate script (see [Illinois data](#illinois-data)).
 
 ## Tech stack
 
@@ -48,7 +48,7 @@ Legislative Bill Stats answers a simple question with hard data: which legislato
 
 The backend is a FastAPI application (`backend/main.py`) that both serves the static frontend and exposes a JSON API. Bill, legislator, and law records are ingested from external sources, parsed, and written into a local SQLite database (`backend/database.py` for Congress, `backend/illinois_database.py` for Illinois). For Congress data, "became law" is computed from the action codes in each bill's `latestAction` (public-law codes 36000–40000, private-law codes 41000–45000); for Illinois, enacted bills are detected by parsing Public Act numbers from the ILGA Bill Status XML.
 
-Aggregated stats are cached on disk, so the first request for a given session does the heavy ingestion and later requests are served from cache while a background refresh keeps the data current. Key endpoints include:
+Aggregated stats are cached on disk. For Congress, the first request for a given session does the heavy ingestion and later requests are served from cache while a background refresh keeps the data current; Illinois stats are served from the stored cache file and refreshed with `backend/refresh_illinois.py`. Key endpoints include:
 
 - `GET /api/stats?congress=119` — ranked U.S. Congress legislator stats
 - `GET /api/refresh-status?congress=119` — background refresh status
@@ -90,7 +90,7 @@ The frontend is static and is served by the backend at the root URL — there is
 http://localhost:8000
 ```
 
-The first load for a given Congress or Illinois session ingests the full dataset and can take a minute or more; subsequent loads are served from cache.
+The first load for a given Congress ingests the full dataset and can take a minute or more; subsequent loads are served from cache. Illinois data is served from `cache/illinois/` and refreshed separately (see below).
 
 ### Configuration
 
@@ -104,12 +104,46 @@ Common environment variables (see `backend/.env.example`):
 | `DEFAULT_IL_SESSION` | Default Illinois GA session, e.g. `104` (optional) |
 | `PORT` | Port to bind the server to (defaults to `8000`) |
 
+### Illinois data
+
+Illinois data comes from ILGA's public files at `https://ilga.gov/ftp`: the member lists (`Members/104HouseMembers.xml`, `104SenateMembers.xml`) and one Bill Status XML file per House and Senate bill. Sponsors are read from each file's own sponsor line, which ILGA keeps current: the first name is the chief sponsor, a name after `-` is a chief co-sponsor, and a name after `,` or `and` is a co-sponsor. Sponsors in the second chamber (ILGA's alternate sponsors) are stored but not counted, scored or graphed.
+
+Members who leave during a session keep their bills and appear in the table marked "(former)". The refresh detects departures itself from the stored roster. `backend/il_roster_overrides.json` covers what it cannot: `former_members` for members who left before the data was first stored, and `aliases` mapping a name ILGA used on older bills to the member's current name. An alias reaches already stored bills only after a `--full` run.
+
+Refresh from the repo root:
+
+```bash
+python backend/refresh_illinois.py              # fetch new or changed bill files
+python backend/refresh_illinois.py --full       # re-fetch every bill file
+python backend/refresh_illinois.py --session 104
+```
+
+Each run fetches only the bill files whose timestamp in ILGA's directory listing changed since they were stored, then rebuilds the stats in the database and in `cache/illinois/il_stats_<session>.json`. A run with no upstream change writes nothing. The script exits non-zero on any error, and stops before writing anything if a member list comes back empty.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `IL_REQUEST_DELAY` | `10` | Seconds between requests to ILGA |
+| `IL_MAX_WORKERS` | `1` | Parallel downloads |
+| `IL_MAX_FETCH_PER_RUN` | `1500` | Bill files fetched per run; `0` means no cap |
+| `IL_USER_AGENT` | `il-bill-stats/1.0` | User-Agent sent to ILGA (it refuses `python-requests`) |
+| `IL_FTP_ROOT` | `https://ilga.gov/ftp` | Where the ILGA files are read from |
+| `IL_CACHE_DIR` | `<repo>/cache/illinois` | Where the stats file is written |
+| `DATABASE_PATH` | `backend/congress_stats.db` | SQLite database |
+
+The defaults are slow on purpose: ILGA's `robots.txt` asks for a 10-second crawl delay. A full fetch of the roughly 10,000 bill files in a session therefore takes about 7 nightly runs at the default cap; later runs fetch only what changed.
+
+ilga.gov does not send its intermediate certificate, so the refresh trusts certifi's root certificates plus the intermediate stored in `backend/certs/ilga_intermediates.pem`. If ILGA changes its certificate chain, the refresh fails with a certificate error. Replace the PEM with the new intermediate and check it with the `openssl verify` command in the file's header. Never turn certificate verification off.
+
+`backend/scripts/reconcile_il_sponsors.py <folder of bill XML files>` checks the sponsor parser on a local copy of the files. Check 1 compares every parsed name and role with ILGA's sponsor line and must find no disagreement. Check 2 rebuilds the sponsor lists independently from each bill's action log; on the 104th GA the two readings differ on 39 bills, where ILGA corrected a sponsor record without logging an action or logged same-day actions out of order. A jump in that number means ILGA has started using a sponsor wording the replay does not know, or the parser has broken. The script exits non-zero if check 1 finds anything or check 2 exceeds `--max-replay-diff` (default 60).
+
 ### Tests
 
 ```bash
 cd backend
 pytest -v
 ```
+
+`backend/tests/conftest.py` points the suite at a temporary database and cache directory, so running the tests never changes the repo's data files.
 
 ## Author
 
