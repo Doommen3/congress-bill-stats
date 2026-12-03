@@ -192,7 +192,7 @@ Start 2026-12-02T23:27Z. Budget 150 min. Thresholds: 50% 00:42Z, 100% 01:57Z,
 | 4 | done | rebuilt 2026-12-03T00:12Z from the mirror; independent recount all pass; second run byte-identical; `docs/il-data-fix-report.md` |
 | 5 | done | workflow parses; triggers `schedule`, `workflow_dispatch` only |
 | 6 | done | independent review: no blocking findings; 822d208 fixes the one code finding (laws table); final suite 148 passed, 2 skipped; reconcile exit 0; final code is a no-op on the committed data |
-| 7 | blocked on Devin | push approval asked 2026-12-03 |
+| 7 | done | Devin chose "Merge to main and push" on 2026-12-03 (D-021) |
 
 ## Sponsor action wordings seen in the 104th GA (HB and SB, 2026-12-02)
 
