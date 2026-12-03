@@ -43,7 +43,7 @@ Congress becomes a second copy of the Illinois shape: built offline from officia
 - **Output.** `cache/congress/stats_<N>.json`, committed, with the row fields the page reads today plus a `verification` block: listing read time, per-type listed and parsed counts, check results, `complete`. A build whose checks fail writes nothing and exits non-zero. No SQLite for Congress.
 - **Serve.** `/api/stats` reads that file by absolute repo path (the D-022 lesson: no dependence on the host's `CACHE_DIR` or `REMOTE_CACHE_BASE_URL`). New `/api/congresses` lists only Congresses whose file says `complete`, each with its verified date and a `stale` flag (older than 36 hours for the newest Congress).
 - **Page.** The free number box becomes a list filled from `/api/congresses`; "Data as of" shows the verified date, styled as a warning when stale.
-- **Nightly job.** New `.github/workflows/refresh-congress.yml`, copied from the Illinois one (schedule and manual only, bot commit, no empty commit), at a different minute. It checks the two newest Congresses GovInfo lists, rebuilds any whose zips changed, and commits `cache/congress/` only. This also covers the change to the 120th Congress in January 2027 and late signings in the 119th. Free: public repo.
+- **Nightly job.** New `.github/workflows/refresh-congress.yml`, copied from the Illinois one (schedule and manual only, bot commit, no empty commit), at a different minute. It checks the two newest Congresses GovInfo lists, rebuilds any whose zips changed, and commits `cache/congress/` only. On a night with no changes it downloads and rebuilds nothing but rewrites the check time in each stats file it checked, so there is one small commit every night (D-049, changed 2026-12-03 from "writes nothing"). This also covers the change to the 120th Congress in January 2027 and late signings in the 119th. Free: public repo.
 - **Independent check.** `backend/scripts/reconcile_congress.py`, modelled on `reconcile_il_sponsors.py`:
   - Check 1: the product parser against a separately written minimal reader, on every file (sponsor, active cosponsors, original flags, law numbers). Zero disagreements required.
   - Check 2: second evidence inside each file (a `laws` item must have a matching "Became ... Law No:" action, and the reverse).
@@ -73,7 +73,7 @@ Branch `feat/congress-bulk-pipeline`. Local commits on the branch are part of th
 
 1. For each of the twelve Congresses, parsed files per type equal GovInfo's listing, and the reconcile script exits 0, or the Congress is reported as not listed with the reason.
 2. `sum(sponsored) + bills without a sponsor == total_bills` and `sum(enacted) == total_laws` in every stats file.
-3. Tests on real files pin: bill-level cosponsors only, withdrawn excluded, law number and date, the four counted types, a failed check writes nothing, an unchanged zip is not requested again, a quiet night writes nothing.
+3. Tests on real files pin: bill-level cosponsors only, withdrawn excluded, law number and date, the four counted types, a failed check writes nothing, an unchanged zip is not requested again, a quiet night requests no zip and changes only the check time (D-049).
 4. `/api/congresses` omits a placeholder or incomplete file and flags a stale one; `/api/stats` for an unlisted Congress returns 404.
 5. Live site after deploy: the 119th's verified date is within a day and its totals equal the committed file; the 118th loads.
 6. One scheduled run of the new workflow succeeds.
@@ -110,7 +110,7 @@ Branch `feat/congress-bulk-pipeline`. Local commits on the branch are part of th
 | # | Step | State | Evidence |
 |---|---|---|---|
 | 0 | Plan, decisions, backlog | done 2026-12-03 | the commit that added this file; D-039 to D-048 |
-| 1 | Tests and checker first | not started | |
+| 1 | Tests and checker first | done 2026-12-03 | 42 of 43 new tests fail, all because nothing is implemented yet (no `congress_stats`, no `refresh_congress`, no new routes); the fake GovInfo and every expected value were checked against the checker's second reader. Changes from the step as written: S.J.Res. 59 (17 KB) stands in for H.R. 1 (2 MB) as the amendment-cosponsor fixture; no real file lacks a sponsor, so that case is H.R. 10 with the element cut out in the test; the route tests for step 4 are written too (`test_congress_api.py`); D-049 to D-052 |
 | 2 | `congress_stats.py`, `refresh_congress.py` | not started | |
 | 3 | Load and reconcile the 119th | not started | |
 | 4 | Endpoints and page | not started | |
@@ -128,6 +128,24 @@ Branch `feat/congress-bulk-pipeline`. Local commits on the branch are part of th
 
 Ask Devin at the start where the Congress.gov API key is (only for the optional totals cross-check).
 
+## Contract pinned by step 1's tests (steps 2 and 4 implement this)
+
+The tests are the authority; this is the summary.
+
+- **`backend/congress_stats.py`** (no database, no import of `main`):
+  - Settings as module attributes, read from the environment at import: `CONGRESS_CACHE_DIR` (default `<repo>/cache/congress`), `GOVINFO_RAW_DIR` (default `<repo>/data/govinfo`), `GOVINFO_REQUEST_DELAY` (default `"2"`). Defaults are absolute repo paths.
+  - `govinfo_get(url, ...)`: the one door for requests to GovInfo. Uses `requests.get`, one request at a time, waits `GOVINFO_REQUEST_DELAY` after the previous response (`time.monotonic`, `time.sleep`), raises on a failed request.
+  - `_now()`: aware UTC datetime; every timestamp the module writes comes from it.
+  - `parse_bill_status(raw_bytes)` returns `congress` (int), `type` (lower case), `number` (int), `introduced_date`, `sponsor` (`bioguide_id`, `name`, `party`, `state`, `by_request`; or `None`), `cosponsors` (active only, once per member, never the sponsor, file order; each `bioguide_id`, `name`, `party`, `state`, `original`), `laws` (each `type`, `number`, `date`).
+  - `build_congress_stats(congress, offline=False)` returns the stats and writes `congress_cache_path(congress)` (`stats_<N>.json`). Raises `CongressBuildError` (a `RuntimeError`) having written nothing when a check fails.
+  - Stats file: `congress`, `generated_at` (Unix seconds, moves only when the data is rebuilt), `rows`, `summary` (`total_legislators` = people, `total_bills`, `total_laws`, `public_laws`, `private_laws`, `bills_without_sponsor`), `verification` (`complete`, `verified_at` ISO UTC, `types.<type>.listed/parsed/zip_modified`, `checks` name to bool, `member_conflicts` each with `bioguideId`).
+  - Row key is (Bioguide id, chamber). Name, party and state come from the member's most recent bill in that chamber, by `introducedDate`.
+  - Raw store `data/govinfo/<N>/`: `BILLSTATUS-<N>-<type>.zip`, `listing-<type>.json` (as served), `stamps.json` (zip name to GovInfo's timestamp).
+  - When to request: listings always (4). A zip only when a rebuild is needed (a zip timestamp in the listing differs from the stats file, or there is no stats file) and the kept copy is missing or has a different timestamp. Listing unchanged: only `verified_at` moves.
+  - `--offline`: no request; rebuilds from kept zips and listings; `verified_at` is the kept listing's read time; refuses when a kept zip is older than the stats file's.
+- **`backend/refresh_congress.py`**: `main(argv)` with `--congress N` and `--offline`; returns 0, or non-zero when the build fails.
+- **Routes (step 4):** `/api/congresses` returns `{"congresses": [{"congress", "verified_at", "stale"}]}`, newest first, complete files only; `stale` is true only for the newest listed Congress when `verified_at` is more than 36 hours before `congress_stats._now()`. `/api/stats?congress=N` returns the file, or 404 when N is not listed; `refresh=true` builds nothing.
+
 ## Facts gathered while planning (do not re-explore)
 
 - **Test command:** `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests` (162 passed, 4 skipped on 2026-12-03).
@@ -141,3 +159,7 @@ Ask Devin at the start where the Congress.gov API key is (only for the optional 
 - **Congress.gov API (its README and `Documentation/BillEndpoint.md`, read 2026-12-03):** 5,000 requests an hour, 250 per page; the cosponsor withdrawal field is `sponsorshipWithdrawnDate`; list-level `latestAction` carries no action code; a bill's `laws` item has `type` and `number`.
 - **To retire in step 6:** in `backend/main.py` the API build and its helpers (`api_get` at 284 through `build_stats` ending near 1175), `_do_background_refresh`, the admin helpers (111-160), the remote cache helpers (85-110), `is_enacted`; all of `database.py`, `bulk_bill_status.py`, `govinfo_bulk_sync.py`, `sync_billstatus_bulk.py`, `cron_refresh.py`; tests `test_main.py`, `test_congress_cosponsors.py`, `test_bulk_bill_status.py`, `test_govinfo_bulk_sync.py`, `test_law_response_shape.py` and the Congress half of `test_live_factual_accuracy.py`; the placeholders `cache/stats_119.json` and `backend/cache/stats_119.json`. Check what Illinois code imports from these before deleting.
 - **`.gitignore`:** add `data/govinfo/` in step 2.
+- **Listing shape, confirmed 2026-12-03 02:31 UTC (one request, 119/sjres):** `{"files": [...]}`, 221 bill entries plus the zip entry; every entry has `displayLabel`, `fileExtension`, `folder`, `formattedLastModifiedTime`, `formattedSize`, `justFileName`, `link`, `mimeType`, `name`, `size`. The zip's `link` is `https://www.govinfo.gov/bulkdata/BILLSTATUS/119/sjres/BILLSTATUS-119-sjres.zip`. Whether the zip stores its files flat or under folders is not known until step 3; match by base name.
+- **February snapshot, the four counted types only (11,311 files, profiled 2026-12-03):** every file is `billStatus` version 3.0.0 with exactly one bill-level sponsor; 546 members, none with a party or state that differs between files; 104,908 cosponsor entries, 34 withdrawn (31 bills); one member listed twice on one bill (S. 1383, withdrew and signed on again); no sponsor listed as own cosponsor; 9 files whose first `cosponsors` element belongs to an amendment and 23 with any amendment cosponsors; 74 laws, all public, each with two "Became Public Law No:" actions on the same date (codes E40000 and 36000); one by-request bill (S. 2844, which also has an `onBehalfOfSponsor` element); 5 "Reserved for the Speaker" placeholders with a sponsor. The checker's second reader gives 104,874 active cosponsorships, 56,116 of them original, 11,311 sponsored, 74 enacted.
+- **Fixtures (`backend/tests/fixtures/billstatus/`, real, unchanged):** hr10, hr4401, s201, s1356, s1383, s2844, hjres133, sjres59. Together: 8 bills, 2 laws, 25 members, 18 active cosponsorships, 8 original.
+- **Not yet seen in a real file:** a private law, a bill with no sponsor, any Congress before the 119th. Step 5 adds a real fixture for each one it meets.
