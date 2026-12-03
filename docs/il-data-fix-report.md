@@ -73,13 +73,14 @@ Causes:
 
 | Check | Result |
 |---|---|
-| Test suite (`pytest -m "not live_factual"`) | 147 passed, 2 skipped (both pre-existing, need a Congress API key) |
-| New collection tests (`test_il_collection.py`) | 30 passed; 26 of the first 28 failed before the fix |
+| Test suite (`pytest -m "not live_factual"`) | 148 passed, 2 skipped (both pre-existing: a placeholder fixture and a test that needs a Congress API key) |
+| New collection tests (`test_il_collection.py`) | 31 passed; 26 of the first 28 failed before the fix |
 | Parser vs ILGA's sponsor line, all 10,089 bills, 38,135 names | 0 disagreements (2,392 before) |
 | Parser vs independent replay of the action log | agree on 10,050; differ on 39 (see below) |
 | Bills stored vs bill files | 10,089 = 10,089, ids identical |
 | Public acts stored vs files | 852 = 852, numbers identical |
 | Per-legislator primary and enacted totals vs a recount from stored bills | identical for all 183 rows |
+| Average days to enactment vs a recount | identical for all 156 rows with an enacted bill |
 | Co-sponsor credit on rows vs entries stored | 18,089 = 18,089; chief co 3,392 = 3,392 |
 | Graph link weight (at minimum 1) vs co-sponsor entries | 21,481 = 21,481 |
 | Timeline per month vs an independent count from the files | identical, 25 months |
@@ -88,9 +89,21 @@ Causes:
 | Congress tables in the database | unchanged from the committed file |
 
 The independent recount used its own reader of the raw files, not the project
-parser. It initially failed on two real problems, both fixed: my own check
-miscounted two bills, and the first rebuild split two sitting members into
-"former" twins because ILGA respelled their names (D-019).
+parser. Its first run flagged four things. Three were mistakes in my check
+(four bills whose log starts with a sponsor action dated a day before filing,
+one empty alternate line, two bills that log their Public Act twice). One was
+a real bug: the first rebuild split two sitting members, Dan Ugaste (47 bills)
+and Adriane Johnson (87 bills), into "former" twins because ILGA now spells
+them "Daniel J. Ugaste" and "Adriane L. Johnson". That is fixed (D-019) and
+the rebuild was redone.
+
+**Independent review.** A separate reviewer with no access to my conclusions
+re-derived the numbers from the raw files and the rebuilt database: sponsor
+lines for all 10,089 bills, every per-legislator total, the bipartisan score
+inputs, the graph links and the timeline. It found no wrong number or name.
+It raised four minor points: the two roster limits listed below (3 and 4), a
+withdrawn public act lingering in the internal `il_laws` table (fixed, with a
+test), and Paul Jacobs appearing twice by design (D-012).
 
 Not verified: a run from a GitHub-hosted runner (ILGA may refuse those
 addresses), the host's redeploy on the data commit, and the page in a browser.
@@ -117,17 +130,25 @@ addresses), the host's redeploy on the data commit, and the page in a browser.
 3. **Same-surname successor.** If a member is replaced in the same seat by
    someone with the same last name, the two would be merged. Add the departed
    member to `backend/il_roster_overrides.json` if that happens.
-4. **ILGA's certificate.** The certificate ilga.gov served on 2026-12-02
+4. **Respelled member who shares a last name.** If ILGA respells a sitting
+   member whose last name another member of the same chamber shares (House:
+   Davis, Hernandez, Williams; Senate: Turner), that member appears twice, once
+   as "(former)", until an alias is added to `il_roster_overrides.json` and a
+   `--full` run is made. The nightly log prints a `Now former:` line when it
+   happens. Members with a unique last name are handled automatically.
+5. **Paul Jacobs appears twice**, as a former House member (19 bills) and as a
+   current senator, because he changed chamber mid-session (D-012).
+6. **ILGA's certificate.** The certificate ilga.gov served on 2026-12-02
    expires 23 December 2026. If the renewal comes from a different
    intermediate, the nightly job fails with a certificate error until
    `backend/certs/ilga_intermediates.pem` is replaced (README has the steps).
-5. **Scheduled workflows are disabled by GitHub after 60 days without
+7. **Scheduled workflows are disabled by GitHub after 60 days without
    repository activity** in a public repository (GitHub Actions documentation).
-6. **Session change.** The 104th GA ends in January 2027. The app and the
+8. **Session change.** The 104th GA ends in January 2027. The app and the
    nightly job are fixed to session 104.
-7. **Repository size.** Each night with changes commits a new copy of the
+9. **Repository size.** Each night with changes commits a new copy of the
    4.1 MB database.
-8. **My one-time download** of the 10,089 files used 4 parallel connections,
+10. **My one-time download** of the 10,089 files used 4 parallel connections,
    faster than the 10-second delay ILGA's `robots.txt` asks for. The nightly
    job honours the delay.
 
