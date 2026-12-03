@@ -35,14 +35,14 @@ def norms(names):
     return sorted(norm(n) for n in (names or []))
 
 
-def parse_fixture(bill):
-    filename = f"10400{bill}.xml"
+def parse_fixture(bill, session=104):
+    filename = f"{session}00{bill}.xml"
     raw = open(os.path.join(FIXTURES, filename), "rb").read()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("latin-1")
-    return il.parse_bill_xml(text, filename, 104)
+    return il.parse_bill_xml(text, filename, session)
 
 
 # =======================
@@ -152,6 +152,17 @@ class TestParser:
         bill = parse_fixture("SB3241")
         assert norm(bill["primary_sponsor_name"]) == "sue rezin"
         assert norms(bill["co_sponsors"]) == norms(["Sally J. Turner", "Darby A. Hills"])
+
+    def test_all_other_members_of_a_caucus_is_not_a_person(self):
+        bill = parse_fixture("HB4063", session=103)  # "Rep. Tony M. McCombie and All Other Republican Members of the House"
+        assert norm(bill["primary_sponsor_name"]) == "tony m. mccombie"
+        assert bill["chief_co_sponsors"] == [] and bill["co_sponsors"] == []
+
+    def test_act_signed_with_item_reductions_is_a_public_act(self):
+        # ILGA logs "Governor Item/Reduction Veto PA 103-0006", not "Public Act . . . 103-0006".
+        bill = parse_fixture("SB0250", session=103)
+        assert bill["public_act_number"] == "103-0006"
+        assert bill["enactment_date"] == "6/7/2023"
 
     def test_trailing_junk_after_the_filer_name_is_dropped(self):
         # "Filed with Secretary by Sen. David Koehler;  3450-3600"
@@ -588,12 +599,12 @@ class TestRoster:
     def test_shipped_overrides_file_is_well_formed(self):
         with open(os.path.join(BACKEND, "il_roster_overrides.json"), encoding="utf-8") as f:
             data = json.load(f)
-        session = data["104"]
-        assert session["aliases"]["Anne Stava-Murray"] == "Anne Stava"
-        for member in session["former_members"]:
-            assert member["chamber"] in ("house", "senate")
-            assert member["party"] in ("D", "R")
-            assert isinstance(member["district"], int) and member["name"]
+        assert data["104"]["aliases"]["Anne Stava-Murray"] == "Anne Stava"
+        for key in ("103", "104"):
+            for member in data[key]["former_members"]:
+                assert member["chamber"] in ("house", "senate")
+                assert member["party"] in ("D", "R")
+                assert isinstance(member["district"], int) and member["name"]
 
 
 # =======================

@@ -57,8 +57,11 @@ SESSION_YEARS = {
     100: "2017-2018",
 }
 
-# Public Act detection regex - matches "Public Act . . . . . . . . . 103-0324" format
-PUBLIC_ACT_PATTERN = re.compile(r'Public\s+Act\s*[.\s]*(\d{3}-\d{4})', re.IGNORECASE)
+# Public Act detection regex - matches "Public Act . . . . . . . . . 103-0324", and
+# "Governor Item/Reduction Veto PA 103-0006" (an act signed with appropriation items reduced)
+PUBLIC_ACT_PATTERN = re.compile(
+    r'(?:Public\s+Act\s*[.\s]*|Item/Reduction\s+Veto\s+PA\s+)(\d{3}-\d{4})', re.IGNORECASE
+)
 
 # Sponsor action patterns, used only when a bill file has no <sponsors> summary line
 PRIMARY_FILED_PATTERN = re.compile(r'\b(Prefiled|Filed)\b.*\bby\b\s+(.+)$', re.IGNORECASE)
@@ -71,7 +74,11 @@ CONTROL_CHARS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 # A comma before a suffix belongs to the name ("Edgar González, Jr.").
 SPONSOR_LINE_DELIMITER = re.compile(r'(-|,(?!\s*(?:Jr\.?|Sr\.?|II|III|IV)\b)\s*|\s+and\s+)')
 ACTION_NAME_PATTERN = re.compile(r'\b(Rep|Sen)\.\s+(.+)$')
-NOT_PEOPLE = {"all senators", "all representatives"}
+# Collective entries ILGA lists among sponsors, e.g. "All Senators",
+# "All Other Republican Members of the House".
+NOT_PEOPLE = re.compile(
+    r'all (senators|representatives|other (\w+ )?members of the (house|senate))', re.IGNORECASE
+)
 
 # Name normalization patterns
 TITLE_PATTERN = re.compile(r'^(Rep\.|Sen\.|Representative|Senator)\s+', re.IGNORECASE)
@@ -606,7 +613,7 @@ def _read_sponsor_line(line: Optional[str], known: set) -> Tuple[Optional[str], 
     co: List[str] = []
     for is_first, pieces in runs:
         for k, name in enumerate(_join_hyphenated_names([p for p in pieces if p], known)):
-            if name.lower() in NOT_PEOPLE:
+            if NOT_PEOPLE.fullmatch(name):
                 continue
             if k > 0:
                 chief_co.append(name)

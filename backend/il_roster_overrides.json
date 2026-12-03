@@ -1,5 +1,26 @@
 {
-  "_about": "Per-session roster corrections for Illinois. 'aliases' maps a name as ILGA wrote it on older bill actions to the member's current name. 'former_members' lists members who left their seat before this project first stored them, so their bills stay credited; members who leave later are kept automatically from the stored roster. Party and district below come from ILGA's 103rd GA member files (ilga.gov/ftp/Members/103HouseMembers.xml and 103SenateMembers.xml), read 2026-12-02.",
+  "_about": "Per-session roster corrections for Illinois. 'aliases' maps a name as ILGA wrote it on older bill actions to the member's current name. 'former_members' lists members who left their seat before this project first stored them, so their bills stay credited; members who leave later are kept automatically from the stored roster. Party and district for the 104 entries come from ILGA's 103rd GA member files (ilga.gov/ftp/Members/103HouseMembers.xml and 103SenateMembers.xml), read 2026-12-02. The 103 entries are the 12 members who left a seat during the 103rd GA; their sources are listed in docs/il-103-load-report.md. The 103 aliases map the unaccented spellings in ILGA's bill files to the accented spellings in ILGA's 103rd member file.",
+  "103": {
+    "aliases": {
+      "Barbara Hernandez": "Barbara Hernández",
+      "Aaron M. Ortiz": "Aarón M. Ortíz",
+      "Edgar Gonzalez, Jr.": "Edgar González, Jr."
+    },
+    "former_members": [
+      {"name": "Lamont J. Robinson, Jr.", "chamber": "house", "district": 5, "party": "D"},
+      {"name": "Lakesia Collins", "chamber": "house", "district": 9, "party": "D"},
+      {"name": "Frances Ann Hurley", "chamber": "house", "district": 35, "party": "D"},
+      {"name": "Tim Ozinga", "chamber": "house", "district": 37, "party": "R"},
+      {"name": "Mark L. Walker", "chamber": "house", "district": 53, "party": "D"},
+      {"name": "Jonathan Carroll", "chamber": "house", "district": 57, "party": "D"},
+      {"name": "John Egofske", "chamber": "house", "district": 82, "party": "R"},
+      {"name": "Randy E. Frese", "chamber": "house", "district": 99, "party": "R"},
+      {"name": "Michael T. Marron", "chamber": "house", "district": 104, "party": "R"},
+      {"name": "Patricia Van Pelt", "chamber": "senate", "district": 5, "party": "D"},
+      {"name": "Cristina H. Pacione-Zayas", "chamber": "senate", "district": 20, "party": "D"},
+      {"name": "Ann Gillespie", "chamber": "senate", "district": 27, "party": "D"}
+    ]
+  },
   "104": {
     "aliases": {
       "Anne Stava-Murray": "Anne Stava"

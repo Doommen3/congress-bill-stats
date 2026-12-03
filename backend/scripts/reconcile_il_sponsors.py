@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import illinois_stats  # noqa: E402
 
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-NOT_PEOPLE = re.compile(r"all senators|all representatives")
+NOT_PEOPLE = re.compile(r"all (senators|representatives|other (\w+ )?members of the (house|senate))")
 
 
 def norm(name):

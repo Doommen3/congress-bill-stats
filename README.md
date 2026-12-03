@@ -134,6 +134,16 @@ Illinois tables do not follow `DATABASE_PATH`, so a host that keeps the Congress
 
 The defaults are slow on purpose: ILGA's `robots.txt` asks for a 10-second crawl delay. Every request to ILGA, retries included, goes out one at a time and waits 10 seconds after the previous response. A full fetch of the roughly 10,000 bill files in a session therefore takes about 7 nightly runs at the default cap, or about 29 hours in one run with `IL_MAX_FETCH_PER_RUN=0`; later runs fetch only what changed. Do not lower `IL_REQUEST_DELAY` against ILGA (decision D-024 in `docs/decisions.md`); that override is for rebuilding from a local copy of the files. ILGA's `robots.txt` also asks automated systems to prefer its file repository, `https://ftp.ilga.gov/`, which carries the same folders.
 
+**Past sessions.** The 103rd GA (2023-2024) is loaded once and is not part of the nightly refresh; the session is over and its files no longer change. The 104th and 103rd were each first downloaded in one batch on 4 parallel connections, which did not follow the crawl delay (D-023); ILGA answered 38 of the 9,930 requests for the 103rd with `429 Too Many Requests`. Every request since is paced. The raw 103rd files are kept in `.il_mirror/` at the repo root (ignored by git) so the session can be rebuilt without contacting ILGA:
+
+```bash
+python -m http.server 8765 --bind 127.0.0.1 --directory .il_mirror &
+IL_FTP_ROOT=http://127.0.0.1:8765/ftp IL_REQUEST_DELAY=0 IL_MAX_FETCH_PER_RUN=0 \
+  python backend/refresh_illinois.py --session 103 --full
+```
+
+If `.il_mirror/` is lost, a paced re-download of a session takes about 29 hours. Details of the 103rd load are in `docs/il-103-load-report.md`.
+
 **Nightly refresh.** `.github/workflows/refresh-illinois.yml` runs `backend/refresh_illinois.py` on GitHub Actions every night at 09:17 UTC. When the data changed, it commits `backend/congress_stats.db` and `cache/illinois/` to `main`; on a night with no change it commits nothing. The deployed site serves those committed files, so it shows the new data once the host redeploys from `main`. The workflow runs only on its schedule or when started by hand from the Actions tab, never on push or pull request. A failed run (ILGA unreachable, certificate error, empty member list) fails the job and leaves the data as it was. GitHub disables scheduled workflows in a public repository after 60 days without repository activity; re-enable it from the Actions tab if that happens.
 
 ilga.gov does not send its intermediate certificate, so the refresh trusts certifi's root certificates plus the intermediate stored in `backend/certs/ilga_intermediates.pem`. If ILGA changes its certificate chain, the refresh fails with a certificate error. Replace the PEM with the new intermediate and check it with the `openssl verify` command in the file's header. Never turn certificate verification off.
