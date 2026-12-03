@@ -9,8 +9,9 @@ import time
 from typing import Dict, Any, List, Optional
 from contextlib import contextmanager
 
-# Database path - uses same database as Congress stats
-DB_PATH = os.environ.get("DATABASE_PATH", os.path.join(os.path.dirname(__file__), "congress_stats.db"))
+# Illinois tables live in the database file committed with the code. They do not follow
+# DATABASE_PATH, which a host may point at a persistent disk for the Congress data.
+DB_PATH = os.environ.get("IL_DATABASE_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "congress_stats.db"))
 
 NETWORK_VIEW_NETWORK = "network"
 NETWORK_VIEW_EDGE_BUNDLING = "edge_bundling"

@@ -50,17 +50,17 @@ def test_build_il_edge_bundling_hierarchy_groups_by_chamber_and_party():
 @pytest.fixture
 def temp_network_db(tmp_path):
     """Reload Illinois DB module with an isolated database."""
-    old_db_path = os.environ.get("DATABASE_PATH")
+    old_db_path = os.environ.get("IL_DATABASE_PATH")
     db_path = str(tmp_path / "network_views.db")
-    os.environ["DATABASE_PATH"] = db_path
+    os.environ["IL_DATABASE_PATH"] = db_path
 
     importlib.reload(illinois_database)
     yield illinois_database
 
     if old_db_path is None:
-        os.environ.pop("DATABASE_PATH", None)
+        os.environ.pop("IL_DATABASE_PATH", None)
     else:
-        os.environ["DATABASE_PATH"] = old_db_path
+        os.environ["IL_DATABASE_PATH"] = old_db_path
     importlib.reload(illinois_database)
 
 

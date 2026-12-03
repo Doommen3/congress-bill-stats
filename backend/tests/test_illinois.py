@@ -498,7 +498,7 @@ class TestILDatabase:
     def temp_db(self, tmp_path):
         """Create a temporary database for testing."""
         db_path = str(tmp_path / "test.db")
-        os.environ["DATABASE_PATH"] = db_path
+        os.environ["IL_DATABASE_PATH"] = db_path
 
         # Re-import to use the new path
         import importlib
@@ -513,7 +513,7 @@ class TestILDatabase:
 
     def test_init_il_database(self, temp_db):
         """Test Illinois database initialization."""
-        conn = sqlite3.connect(os.environ["DATABASE_PATH"])
+        conn = sqlite3.connect(os.environ["IL_DATABASE_PATH"])
         cursor = conn.cursor()
 
         # Check tables exist
@@ -545,7 +545,7 @@ class TestILDatabase:
         temp_db.save_il_legislators_batch(104, legislators)
 
         # Verify data was saved
-        conn = sqlite3.connect(os.environ["DATABASE_PATH"])
+        conn = sqlite3.connect(os.environ["IL_DATABASE_PATH"])
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM il_legislators WHERE member_id = ?", ("104-house-1",))
         row = cursor.fetchone()
@@ -568,7 +568,7 @@ class TestILDatabase:
         temp_db.save_il_bills_batch(104, bills)
 
         # Verify data was saved
-        conn = sqlite3.connect(os.environ["DATABASE_PATH"])
+        conn = sqlite3.connect(os.environ["IL_DATABASE_PATH"])
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM il_bills WHERE bill_id = ?", ("104-hb-1",))
         row = cursor.fetchone()
@@ -607,7 +607,7 @@ class TestILDatabase:
         temp_db.clear_il_session_data(104)
 
         # Verify it's gone
-        conn = sqlite3.connect(os.environ["DATABASE_PATH"])
+        conn = sqlite3.connect(os.environ["IL_DATABASE_PATH"])
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM il_legislators WHERE ga_session = ?", (104,))
         count = cursor.fetchone()[0]

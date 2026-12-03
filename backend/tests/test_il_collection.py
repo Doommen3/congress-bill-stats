@@ -669,5 +669,15 @@ class TestIsolation:
     def test_suite_does_not_point_at_repo_data(self):
         import main
 
-        for path in (il.IL_CACHE_DIR, main.CACHE_DIR, os.environ["DATABASE_PATH"]):
+        for path in (il.IL_CACHE_DIR, main.CACHE_DIR, os.environ["DATABASE_PATH"], il_db.DB_PATH):
             assert not os.path.abspath(path).startswith(REPO + os.sep), path
+
+    def test_illinois_database_does_not_follow_the_congress_setting(self):
+        # The host keeps the Congress database on a persistent disk through DATABASE_PATH.
+        # Illinois data ships with the code, so its tables must be read from the committed
+        # file unless IL_DATABASE_PATH says otherwise.
+        source = open(os.path.join(BACKEND, "illinois_database.py"), encoding="utf-8").read()
+        assert re.search(r'os\.environ\.get\(\s*"IL_DATABASE_PATH"', source)
+        assert not re.search(r'os\.environ\.get\(\s*"DATABASE_PATH"', source)
+        assert os.environ["IL_DATABASE_PATH"] != os.environ["DATABASE_PATH"]
+        assert os.path.abspath(il_db.DB_PATH) == os.path.abspath(os.environ["IL_DATABASE_PATH"])

@@ -41,6 +41,7 @@ import xml.etree.ElementTree as ET
 # Importing illinois_stats initialises a database; point it at a throwaway one.
 _scratch = tempfile.mkdtemp(prefix="il-reconcile-")
 os.environ["DATABASE_PATH"] = os.path.join(_scratch, "scratch.db")
+os.environ["IL_DATABASE_PATH"] = os.path.join(_scratch, "scratch.db")
 os.environ["IL_CACHE_DIR"] = os.path.join(_scratch, "cache")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

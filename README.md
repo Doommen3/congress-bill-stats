@@ -128,7 +128,9 @@ Each run fetches only the bill files whose timestamp in ILGA's directory listing
 | `IL_USER_AGENT` | `il-bill-stats/1.0` | User-Agent sent to ILGA (it refuses `python-requests`) |
 | `IL_FTP_ROOT` | `https://ilga.gov/ftp` | Where the ILGA files are read from |
 | `IL_CACHE_DIR` | `<repo>/cache/illinois` | Where the stats file is written |
-| `DATABASE_PATH` | `backend/congress_stats.db` | SQLite database |
+| `IL_DATABASE_PATH` | `backend/congress_stats.db` | SQLite file holding the Illinois tables; ships with the code |
+
+Illinois tables do not follow `DATABASE_PATH`, so a host that keeps the Congress database on a persistent disk still serves the Illinois data committed by the nightly job.
 
 The defaults are slow on purpose: ILGA's `robots.txt` asks for a 10-second crawl delay. A full fetch of the roughly 10,000 bill files in a session therefore takes about 7 nightly runs at the default cap; later runs fetch only what changed.
 

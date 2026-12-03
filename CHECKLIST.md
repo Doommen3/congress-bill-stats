@@ -177,6 +177,7 @@ pytest
 |----------|-------------|---------|
 | `CONGRESS_API_KEY` | Required API key for Congress.gov | - |
 | `DATABASE_PATH` | Path to SQLite database | `./congress_stats.db` |
+| `IL_DATABASE_PATH` | SQLite file holding the Illinois tables (does not follow `DATABASE_PATH`) | `backend/congress_stats.db` |
 | `CACHE_DIR` | Directory for file cache | `./cache` |
 | `DEFAULT_CONGRESS` | Default Congress number | `119` |
 
