@@ -2,6 +2,14 @@
 
 Superseded resume notes moved here word for word from `congress-pipeline.md`. Newest batch first. Nothing here is edited after it is added.
 
+## Batch 2026-12-03 04:20 UTC: the position at the push, superseded when the live check was done
+
+**Position on 2026-12-03 04:15 UTC: steps 0 to 7 done, checkpoint B passed (D-064); `main` is fast-forwarded to this branch and pushed in the step after this note. Next is step 8: items 3 to 5 of the list below.** If `git status` shows `main` ahead of `origin/main`, the push did not happen: push `main` (Devin approved it, D-064; a push starts no workflow). Run started 02:26:47Z; about 105 minutes of the 6-hour budget used (waits at checkpoints not counted). Do not re-run the suite, the loads, the reconciles or the reviews to re-establish this; the evidence is in the status table and in `docs/congress-pipeline-report.md`. Earlier resume notes are in `congress-pipeline.STATE-ARCHIVE.md`.
+
+## Batch 2026-12-03 04:15 UTC: the position while waiting at checkpoint B, superseded when Devin approved the push (D-064)
+
+**Position on 2026-12-03 04:10 UTC: steps 0 to 7 done and committed (code and docs end at `4ce39245`; this note is the commit after it); stopped at checkpoint B, waiting for Devin's approval to push.** Nothing has been pushed. Run started 02:26:47Z; about 100 minutes of the 6-hour budget used (waits at checkpoints not counted). Do not re-run the suite, the loads, the reconciles or the reviews to re-establish this; the evidence is in the status table and in `docs/congress-pipeline-report.md`. Earlier resume notes are in `congress-pipeline.STATE-ARCHIVE.md`.
+
 ## Batch 2026-12-03 04:05 UTC: the step 6 position, the step 7 handoff and the checkpoint B notes as they stood, superseded when step 7 was done
 
 **Position on 2026-12-03 03:47 UTC: steps 0 to 6 done and committed (step 6 is `b39061e3`), checkpoint A passed; next is step 7.** Run started 02:26:47Z; about 70 minutes of the 6-hour budget used (waiting at checkpoint A not counted). Do not re-run the full suite, the loads or the reconciles to re-establish this; the evidence is in the status table and in "Older Congresses" under Facts. Earlier resume notes are in `congress-pipeline.STATE-ARCHIVE.md`. The session was handed over here because its context had passed the 300K soft ceiling.

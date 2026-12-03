@@ -1,13 +1,13 @@
 # Congress pipeline: report
 
-Date: 2026-12-03 UTC (the evening of 2026-12-02 in Chicago). Branch `feat/congress-bulk-pipeline`, **not pushed**: the work waits at checkpoint B for Devin's approval.
+Date: 2026-12-03 UTC (the evening of 2026-12-02 in Chicago). Branch `feat/congress-bulk-pipeline`, merged into `main` and pushed on 2026-12-03 04:15 UTC on Devin's approval (D-064). Still to come: the first scheduled run of the nightly job, due 09:43 UTC the same day.
 Request: backlog B-08 to B-11 (`todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226`). Plan and state: `.claude/plans/congress-pipeline.md`. Decisions: D-039 to D-063 in `docs/decisions.md`.
 
 ## Three diffs worth reading yourself
 
 1. **`backend/congress_stats.py`, lines 119 to 186 (`parse_bill_status`).** Every number on the Congress page comes from these lines. The judgment call is the law rule at 155 to 174: a measure is a law only when its file says so twice (D-053, D-056, D-057). It was written after GovInfo's own file for H.R. 766 turned out to carry another bill's law.
 2. **`backend/main.py`, all of it.** It is 245 lines; it was 1,370. The two Congress routes are lines 102 to 117 and only read a committed file. What is left of the admin check (lines 50 to 90) now serves Illinois alone, and it has a weakness that was there before this work (backlog B-14).
-3. **`.github/workflows/refresh-congress.yml`, 71 lines.** After the push this file writes to `main` every night. It has never run on GitHub, and neither has the Illinois workflow it was copied from (see "Not verified").
+3. **`.github/workflows/refresh-congress.yml`, 71 lines.** This file writes to `main` every night. It has never run on GitHub, and neither has the Illinois workflow it was copied from (see "Not verified").
 
 ## Findings
 
@@ -96,6 +96,7 @@ Every command below was re-run by the main session, not taken from the agent tha
 | `sum(sponsored) + no sponsor = total bills` and `sum(enacted) + laws with no sponsor = total laws`, read from the committed files | hold in all twelve | 03:58 |
 | The nightly command against the real GovInfo: `refresh_congress.py --newest 2` | 9 requests, no zip downloaded, the 119th and 118th check times moved, exit 0. Run at commit `e191fd96`, before the two barriers of D-062 were added; a quiet night reaches neither of them | 03:54 |
 | All twelve Congresses rebuilt offline with the final code, into a scratch folder | rows, summary and verification record identical to the committed files; the new `no_markup` check true in all twelve; none of the 48 kept listings gives a zip link outside GovInfo's bulk-data folder | 04:09 |
+| The live site after the redeploy | `/api/congresses` lists twelve and the 119th is not stale; `/api/stats` for each of the twelve is equal, key for key, to the committed file; a Congress that is not listed and `/api/refresh-status` give 404; the Illinois routes and the page answer | 04:17 |
 | App run locally | `/api/congresses` lists twelve; the 119th loads; an unlisted Congress gives 404; every Illinois route still answers with data; the stale warning shows when the file is five days old | during steps 4 and 6 |
 
 Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88 for the 108th to 118th, 3 folder listings and 9 for the nightly command, each through the paced door (the listing reads made while planning are not in this count); Congress.gov's API for check 3c and for the 60 reserved numbers; GitHub's API to read the repository's visibility, its workflow runs and two action tags.
@@ -103,7 +104,7 @@ Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88
 ### Not verified
 
 - **The workflow on GitHub.** `actionlint` is not installed. The file parses as YAML, its command line is the one tested, and the tags `actions/checkout@v7` and `actions/setup-python@v7` exist (read from GitHub's API). It has not run. Nor has `refresh-illinois.yml`, which it copies: that workflow was committed on 2026-12-03 00:14 UTC, GitHub shows no run of it yet, and its first scheduled run is due at 09:17 UTC the same day.
-- **The live site after deploy** (plan step 8, acceptance 5 and 6).
+- **A scheduled run.** The first is due 09:43 UTC on 2026-12-03 (acceptance 6). The push started no workflow.
 - **The page's stale warning** has no automated test; it was seen once in headless Chrome.
 
 ## Reviews before the push
@@ -140,12 +141,12 @@ Two read-only reviews of the whole branch on 2026-12-03, each by an agent that h
 | 2 | The two sum identities in every stats file | met |
 | 3 | Tests on real files pin the counting rules, a failed check writes nothing, an unchanged zip is not requested again, a quiet night moves only the check time | met |
 | 4 | `/api/congresses` omits an incomplete file and flags a stale one; an unlisted Congress gives 404 | met |
-| 5 | Live site after deploy: verified within a day, totals equal the committed file, the 118th loads | waits for the push |
-| 6 | One scheduled run of the new workflow succeeds | waits for the push |
+| 5 | Live site after deploy: verified within a day, totals equal the committed file, the 118th loads | met 2026-12-03 04:17 UTC, two minutes after the push |
+| 6 | One scheduled run of the new workflow succeeds | waits for 09:43 UTC on 2026-12-03 |
 
 ## Waiting for Devin
 
-**Checkpoint B: approval to push.** Deploying means merging this branch into `main` and pushing `main`; the host redeploys from `main`. The push itself starts no workflow. The new nightly job then runs at 09:43 UTC each day on a GitHub-hosted runner. The repository is public (`gh repo view`, 2026-12-03) and the job uses a standard runner (`ubuntu-latest`). GitHub's billing page says standard GitHub-hosted runners are free in public repositories and that larger runners are billed even there (https://docs.github.com/en/billing/concepts/product-billing/github-actions, read 2026-12-03). So the job costs nothing.
+**Checkpoint B passed.** Devin approved the merge and push on 2026-12-03 (D-064); `main` was fast-forwarded to the branch and pushed at 04:15 UTC, and the host redeployed within two minutes. The push started no workflow. The new nightly job runs at 09:43 UTC each day on a GitHub-hosted runner. The repository is public (`gh repo view`, 2026-12-03) and the job uses a standard runner (`ubuntu-latest`). GitHub's billing page says standard GitHub-hosted runners are free in public repositories and that larger runners are billed even there (https://docs.github.com/en/billing/concepts/product-billing/github-actions, read 2026-12-03). So the job costs nothing.
 
 **Host settings only Devin can change.**
 - If a scheduled job on the host runs `cron_refresh.py`, it will fail after the deploy. Remove it.
