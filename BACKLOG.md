@@ -1,0 +1,181 @@
+# Backlog
+
+Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do files in
+`todo_backlog_inbox/` (ignored by git); `/backlog triage` turns them into items here.
+
+## Items
+
+### B-01 Illinois bill data is collected correctly and refreshed every night
+- Status: In review
+- Tier: 2
+- Priority: -
+- Why: "Currently the data is not updating, but I also believe we were not collecting the data correctly. I want you to verify this and set a cron job that updates the data for this anywhere that we used this data." (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, line 4)
+- Acceptance:
+  - Proven 2026-12-02: the parser agrees with ILGA's own sponsor line on every bill of the 104th (10,089) and the 103rd (9,926); `reconcile_il_sponsors.py` check 1 shows 0 disagreements for both
+  - Proven 2026-12-03: the live table, timeline and graph read the same stored data (D-022)
+  - Not yet proven: a scheduled run of `refresh-illinois.yml` succeeds; the first is due 2026-12-03 09:17 UTC
+  - Not yet proven: ILGA answers requests that come from GitHub's runners
+- Verify: `gh run list --workflow refresh-illinois.yml --limit 3` shows a successful scheduled run
+- Out of scope: Congress data (B-08 to B-11)
+- Needs from Devin: OK to mark Done once the first nightly run has succeeded
+- Links: `docs/il-data-fix-report.md`; D-002, D-021, D-022; merged to `main`
+
+### B-02 The sponsor check gives the right verdict on a finished session
+- Status: Needs decision
+- Tier: 0
+- Priority: 5
+- Why: "Still to check: resolutions (HR, SR, HJR, SJR are not collected at all), any other session, and new wording ILGA introduces later." (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, line 9). The 103rd was checked on 2026-12-02: check 1 is clean, but check 2 differs on 79 bills against a fixed limit of 60, so the script exits 1.
+- Acceptance:
+  - `reconcile_il_sponsors.py` exits 0 on the kept files of the 103rd and of the 104th
+  - It still exits 1 when check 2 differs on more bills than the limit (a test)
+  - The script's docstring and `docs/il-103-load-report.md` state the limit in force
+- Verify: `.venv/bin/python backend/scripts/reconcile_il_sponsors.py data/ilga/103/bills --session 103`
+- Out of scope: explaining each of the 79 differing bills; they differ only in co-sponsor lists (see the load report)
+- Needs from Devin: Make the check 2 limit a share of bills (1%) instead of a fixed 60? Recommended: yes. The 103rd differs on 0.8% of bills and the 104th on 0.4%.
+- Links: `docs/il-103-load-report.md` (open items); D-004, D-005
+
+### B-03 New ILGA sponsor wording is caught when it first appears
+- Status: Needs decision
+- Tier: 1
+- Priority: 6
+- Why: "Still to check: ... new wording ILGA introduces later. To re-check, run backend/scripts/reconcile_il_sponsors.py against a folder of ILGA bill XML files." (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, lines 9-11)
+- Acceptance:
+  - The nightly job runs check 1 on the bill files it fetched in that run
+  - A file where the parser and ILGA's sponsor line disagree fails the job before anything is committed (a test with a fixture carrying an unknown mark)
+  - A night with no disagreement behaves as it does today
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: resolutions (B-04); the check 2 limit (B-02)
+- Needs from Devin: Run the check inside the nightly job and fail the job on a disagreement, or keep it a check run by hand? Recommended: inside the nightly job.
+- Links: D-004, D-005; `backend/scripts/reconcile_il_sponsors.py`
+
+### B-04 Resolutions (HR, SR, HJR, SJR): collect them or leave them out
+- Status: Needs decision
+- Tier: 2
+- Priority: 10
+- Why: "Still to check: resolutions (HR, SR, HJR, SJR are not collected at all)" (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, line 9)
+- Acceptance:
+  - The decision is recorded in `docs/decisions.md`
+  - If yes: a new item with a spec replaces this one. If no: the README says resolutions are not collected
+- Verify: `grep -n "esolution" README.md docs/decisions.md`
+- Out of scope: building the collection
+- Needs from Devin: Collect resolutions? Recommended: no for now. No page uses them, and their sponsor wording only matters once they are collected. The 103rd folder holds 3,465 files that are not House or Senate bills (resolutions, appointment messages, executive orders).
+- Links: `docs/il-103-load-report.md` (open items)
+
+### B-05 The app and the nightly job move to the 105th General Assembly
+- Status: Needs spec
+- Tier: 2
+- Priority: 4
+- Why: "LATER, time-sensitive (added 2026-12-02): the 104th General Assembly ends in January 2027 and the 105th begins. The app and the nightly job are fixed to session 104 ... Switch them to 105 once ILGA publishes /ftp/legislation/105/. Exact start date not verified." (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, lines 13-16)
+- Acceptance:
+  - Once ILGA publishes the 105th folder, `/api/il-sessions` lists 103, 104 and 105, and 105 is the default
+  - The nightly job refreshes the 105th
+  - The 104th gets one last paced refresh after it ends, then is static like the 103rd and stays selectable
+  - Every request for the first 105th load is 10 seconds apart (D-024)
+  - Members who left during the 104th keep their bills
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: any session before the 103rd
+- Needs from Devin: approve the spec (not written yet). Its main question: switch by hand when the folder appears, or have the job detect the newest session. Start date: the second Wednesday of January 2027 would be 2027-01-13 [UNVERIFIED: from memory of the Illinois Constitution, art. IV, sec. 5; not checked against a source].
+- Links: D-015, D-024; `backend/main.py:42` (`DEFAULT_IL_SESSION`)
+
+### B-06 Second-chamber ("alternate") sponsors are put to use
+- Status: Needs decision
+- Tier: 1
+- Priority: 8
+- Why: "LATER (added 2026-12-02): decide how to use second-chamber ("alternate") sponsors. They are now collected and stored per bill but not counted in any total, score or graph." (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, lines 18-19)
+- Acceptance:
+  - The decision is recorded in `docs/decisions.md`
+  - The table shows what was decided, with a test on a bill that has an alternate chief sponsor
+  - Existing totals change only if the decision says so
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: the graph redesign (B-12), which may use the result
+- Needs from Devin: Show them as their own column ("carried in the other chamber") and leave totals, score and graph as they are? Recommended: yes. Carrying a bill in the second chamber is a different act from sponsoring it.
+- Links: D-001
+
+### B-07 The 103rd Illinois General Assembly is on the site
+- Status: Done
+- Tier: 2
+- Priority: -
+- Why: "Add 103rd session" (from todo_backlog_inbox/triaged/2026-12-02-Congress_stats-todo_inbox, line 22)
+- Acceptance:
+  - Proven: 9,926 bills (5,929 House, 3,997 Senate), equal to ILGA's listing
+  - Proven: 1,082 Public Acts, the same set as ILGA's list
+  - Proven 2026-12-03: the live site serves the 103rd (table, timeline, graph)
+  - Not checked: the page as rendered in a browser
+- Verify: `curl -s "https://congress-bill-stats.onrender.com/api/il-stats?session=103"`
+- Out of scope: resolutions (B-04)
+- Needs from Devin: nothing
+- Links: `docs/il-103-load-report.md`; D-023 to D-037; merged to `main` on Devin's instruction (D-032)
+
+### B-08 The Congress data we hold and show is checked against the source and is current
+- Status: Ready
+- Tier: 1
+- Priority: 2
+- Why: "We need to check the data that we have for congress ... and make sure that the data we are displaying now is up to date" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 6)
+- Acceptance:
+  - For every Congress the site offers, stored bill counts by type equal the count in GovInfo's BILLSTATUS bulk listing, read on a stated date
+  - Stored laws equal the source's count of bills that became law
+  - The live site's totals equal the stored totals, and the report states the date the live data runs to
+  - A report in `docs/` lists every mismatch, and `.claude/data-dictionary.md` gains entries for the Congress tables
+- Verify: the comparison command the item adds, plus `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: the scheduled refresh (B-10); fixing parser faults (B-09)
+- Needs from Devin: nothing, on the assumption that GovInfo's public bulk files are enough. No Congress.gov API key is on this Mac; one is needed only if they are not.
+- Links: do B-09 first; `backend/govinfo_bulk_sync.py`
+
+### B-09 The code that parses and charts Congress data is verified correct
+- Status: Ready
+- Tier: 1
+- Priority: 1
+- Why: "we need to verify the code we have to parse and visualize data is correct" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 7)
+- Acceptance:
+  - A script compares the parser's sponsor, cosponsors and became-law result with an independent reading of the same BILLSTATUS files over one full Congress, and prints agree and disagree counts
+  - Each fault found is fixed with a test on a real file
+  - For each Congress, the timeline's filed total equals the bill count, its enacted total equals the law count, and the graph's members are all in the table
+  - Findings and fixes are in a report in `docs/`
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`, plus the script
+- Out of scope: redesigning any chart; a fault that needs more than one module comes back as a new item
+- Needs from Devin: nothing
+- Links: the Illinois version of this work: `docs/il-data-fix-report.md`
+
+### B-10 Congress data refreshes on a schedule and the page follows
+- Status: Needs spec
+- Tier: 2
+- Priority: 3
+- Why: "make a cron job that updates it automatically" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 6) and "We need to make sure we verify that with the cron job and after we update the data that the visualizations and tables on the page update" (line 9)
+- Acceptance:
+  - A scheduled job refreshes the current Congress every day with nobody starting it
+  - After a run, the live table, timeline and graph show the new data with no manual step (the Illinois version failed this once: D-022)
+  - A run with no upstream change writes nothing, and a failed run is visible
+  - No billed CI runs
+- Verify: a successful scheduled run, then the live site's totals against the source
+- Out of scope: past Congresses that no longer change
+- Needs from Devin: approve the spec (not written yet). Its main question: a GitHub Actions job that commits the data, as Illinois does (D-002), or a job on the host (`backend/cron_refresh.py`). If the Congress.gov API is used, only you can add its key as a secret.
+- Links: D-002, D-015, D-022
+
+### B-11 The Congress selector lists only Congresses whose data is verified
+- Status: Needs spec
+- Tier: 2
+- Priority: 7
+- Why: "We need to make sure that the drop down selector for which congress only shows a congress if we verified that we have all the data for it, and for the current congress if we verified we have all data up to yesterday" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 8)
+- Acceptance:
+  - A Congress appears in the selector only when a stored check shows its data complete against the source
+  - The current Congress appears only when that check covers data through yesterday
+  - A Congress that fails the check is absent (a test)
+  - The check's result and date are stored and can be read from the API
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: the Illinois session selector
+- Needs from Devin: approve the spec (not written yet). It needs B-08 for the check and B-10 for "up to yesterday".
+- Links: B-08, B-10
+
+### B-12 The General Assembly network graph is intuitive and useful
+- Status: Needs spec
+- Tier: 2
+- Priority: 9
+- Why: "we need to explore ways to make the network analysis graph type more intuitive and more useful to a user. We can launch an interview to do a design exploration for how best this kind of graph can be displayed and actually be usable" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 14)
+- Acceptance:
+  - A design interview with mock-ups of 2 to 4 alternatives is held, and the choice is recorded in `docs/decisions.md`
+  - A one-page spec says what a user should be able to learn from the graph and how that is tested
+  - No code before the spec is approved
+- Verify: the spec file exists and its decision row is DECIDED
+- Out of scope: the Congress graph, unless the interview says otherwise
+- Needs from Devin: the design interview
+- Links: B-06
