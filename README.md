@@ -18,7 +18,7 @@
 
 ## Overview
 
-Legislative Bill Stats answers a simple question with hard data: which legislators actually move bills, and how many of those bills become law? It pulls bill and sponsorship records from the official Congress.gov API and the Illinois General Assembly (ILGA) bulk data, normalizes them into a local SQLite database, and serves a searchable dashboard that ranks legislators by bills sponsored and laws enacted. Results are cached on disk and refreshed in the background so the interface stays responsive even while a full Congress is being ingested.
+Legislative Bill Stats answers a simple question with hard data: which legislators actually move bills, and how many of those bills become law? It reads bill and sponsorship records from official bulk files (GovInfo's Bill Status files for the U.S. Congress, the Illinois General Assembly's (ILGA) files for Illinois), checks the counts against the source, and serves a searchable dashboard that ranks legislators by bills sponsored and laws enacted. The data is built offline, committed to this repository and refreshed every night; the site itself only reads those files.
 
 ## Features
 
@@ -28,30 +28,33 @@ Legislative Bill Stats answers a simple question with hard data: which legislato
 - **Cosponsorship network graph** — an interactive D3.js force-directed visualization of cosponsorship relationships, with zoom, label toggles, and a minimum-connections threshold.
 - **Activity timeline** — a Chart.js timeline of legislative activity over the session.
 - **CSV export** — download the current ranked view (Congress or Illinois) as a CSV file.
-- **On-disk caching with background refresh** — for Congress, the first load of a session ingests the full dataset and later loads serve cached results while updates run in the background; Illinois data is refreshed by a separate script (see [Illinois data](#illinois-data)).
+- **Checked data, refreshed nightly** — each legislature's numbers are built from official bulk files and written only when they pass their checks against the source (see [Congress data](#congress-data) and [Illinois data](#illinois-data)). The Congress list offers only Congresses whose check passed, and shows a "Last verified" warning when the newest one has gone 36 hours without a check.
 
 ## Tech stack
 
 | Layer | Technology |
 | --- | --- |
 | Backend | Python, [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/) |
-| Storage | SQLite (Python `sqlite3`) |
+| Storage | One JSON file per Congress; SQLite (Python `sqlite3`) for Illinois |
 | HTTP / ingestion | `requests`, `httpx` |
 | Frontend | Vanilla JavaScript, HTML, CSS |
 | Visualization | [Chart.js](https://www.chartjs.org/) (timeline), [D3.js](https://d3js.org/) (network graph) |
-| Data sources | [Congress.gov API](https://api.congress.gov/) (via Data.gov), ILGA bulk XML, GovInfo Bill Status XML |
+| Data sources | [GovInfo Bill Status bulk XML](https://www.govinfo.gov/bulkdata/BILLSTATUS) (Congress), ILGA bulk XML (Illinois) |
 | Testing | `pytest`, `pytest-asyncio` |
 
 ## How it works
 
-### Backend (FastAPI + SQLite)
+### Backend (FastAPI)
 
-The backend is a FastAPI application (`backend/main.py`) that both serves the static frontend and exposes a JSON API. Bill, legislator, and law records are ingested from external sources, parsed, and written into a local SQLite database (`backend/database.py` for Congress, `backend/illinois_database.py` for Illinois). For Congress data, "became law" is computed from the action codes in each bill's `latestAction` (public-law codes 36000–40000, private-law codes 41000–45000); for Illinois, enacted bills are detected by parsing Public Act numbers from the ILGA Bill Status XML.
+The backend is a FastAPI application (`backend/main.py`) that both serves the static frontend and exposes a JSON API. The data behind it is built by two separate scripts, not by the web server:
 
-Aggregated stats are cached on disk. For Congress, the first request for a given session does the heavy ingestion and later requests are served from cache while a background refresh keeps the data current; Illinois stats are served from the stored cache file and refreshed with `backend/refresh_illinois.py`. Key endpoints include:
+- **U.S. Congress.** `backend/refresh_congress.py` reads GovInfo's Bill Status zips and writes one file per Congress, `cache/congress/stats_<N>.json`, holding the ranked rows and a record of the checks the build passed. There is no database for Congress. A measure counts as enacted when its file names the law twice: in its list of laws and in a "Became Public Law No:" action.
+- **Illinois.** `backend/refresh_illinois.py` reads ILGA's files into SQLite tables (`backend/illinois_database.py`) and writes `cache/illinois/il_stats_<session>.json`. Enacted bills are detected by parsing Public Act numbers from the ILGA Bill Status XML.
 
-- `GET /api/stats?congress=119` — ranked U.S. Congress legislator stats
-- `GET /api/refresh-status?congress=119` — background refresh status
+Both sets of files are committed to this repository, and the site serves them as they are. Key endpoints include:
+
+- `GET /api/congresses` — the Congresses whose data passed its checks, newest first, each with the time it was last verified and a `stale` flag
+- `GET /api/stats?congress=119` — ranked U.S. Congress legislator stats; 404 for a Congress that is not listed
 - `GET /api/il-stats?session=104` — ranked Illinois General Assembly stats
 - `GET /api/il-sessions` — available Illinois sessions
 - `GET /api/il-timeline` and `GET /api/il-network` — data for the timeline and network views
@@ -63,7 +66,7 @@ The frontend is a single static page (`frontend/static/index.html`, `app.js`, `s
 
 ## Getting started
 
-> The Congress data path requires an API key from [Data.gov](https://api.data.gov/signup/) (it works for the Congress.gov API). Illinois data does not require a key.
+> No API key is needed to run the site. The Congress and Illinois data ship in the repository.
 
 ### Backend
 
@@ -71,9 +74,6 @@ The frontend is a single static page (`frontend/static/index.html`, `app.js`, `s
 cd backend
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-
-# configure your key
-cp .env.example .env                                 # then edit .env and set CONGRESS_API_KEY
 
 # run the API (also serves the frontend)
 uvicorn main:app --reload
@@ -90,7 +90,7 @@ The frontend is static and is served by the backend at the root URL — there is
 http://localhost:8000
 ```
 
-The first load for a given Congress ingests the full dataset and can take a minute or more; subsequent loads are served from cache. Illinois data is served from `cache/illinois/` and refreshed separately (see below).
+Congress data is served from `cache/congress/` and Illinois data from `cache/illinois/`. Both are refreshed separately (see below).
 
 ### Configuration
 
@@ -98,11 +98,45 @@ Common environment variables (see `backend/.env.example`):
 
 | Variable | Description |
 | --- | --- |
-| `CONGRESS_API_KEY` | Data.gov / Congress.gov API key (required for Congress data) |
-| `DEFAULT_CONGRESS` | Default Congress number, e.g. `119` (optional) |
-| `CONGRESS_API_ROOT` | Congress API base URL (optional) |
+| `DEFAULT_CONGRESS` | Congress that `/api/stats` returns when the request names none, e.g. `119` (optional) |
 | `DEFAULT_IL_SESSION` | Default Illinois GA session, e.g. `104` (optional) |
 | `PORT` | Port to bind the server to (defaults to `8000`) |
+
+### Congress data
+
+Congress data comes from GovInfo's Bill Status bulk files at `https://www.govinfo.gov/bulkdata/BILLSTATUS`: one zip per Congress and measure type, holding one XML file per measure. The site covers the twelve Congresses GovInfo publishes there, the 108th to the 119th.
+
+What is counted (decisions D-040, D-046, D-053 and D-056 in `docs/decisions.md`):
+
+- **Measures:** House and Senate bills and joint resolutions (`hr`, `s`, `hjres`, `sjres`). Simple and concurrent resolutions are not counted.
+- **Sponsor:** the first sponsor the measure's own record names. A few measures name none; they are counted as bills on nobody's row.
+- **Cosponsors:** those on the measure itself who have not withdrawn, once per member per measure. Cosponsors of an amendment are not cosponsors of the measure.
+- **Laws:** a measure counts as enacted only when its file says so twice: an entry in its list of laws and a "Became Public Law No:" (or "Private Law") action with the same number. Where a file has no such action at all, a "Signed by President." action stands in. A law named only once is set aside and listed in the file's verification record.
+- **Members:** one row per member per chamber, keyed by Bioguide id. Name, party and state are those on the member's most recent measure in that chamber.
+
+Refresh from the repo root:
+
+```bash
+python backend/refresh_congress.py --congress 119             # one Congress
+python backend/refresh_congress.py --congress 119 --offline   # rebuild from the kept zips, no requests to GovInfo
+python backend/refresh_congress.py --newest 2                 # the two newest Congresses GovInfo lists (the nightly job)
+```
+
+Each run reads GovInfo's four listings for the Congress, one per counted type. When a zip's timestamp or a file count differs from what the stats file was built from, the run downloads the zips it does not already hold unchanged, counts every file again and runs its checks: the files in each zip are exactly the ones the listing names; sponsored totals plus measures without a sponsor equal the bill total; enacted totals plus laws without a sponsor equal the law total; and every law of that Congress that was set aside is confirmed on another measure. If a check fails, the script exits non-zero and the stats file stays as it was. When nothing changed at GovInfo, nothing is downloaded or counted again and only the file's check time (`verification.verified_at`) moves.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `GOVINFO_REQUEST_DELAY` | `2` | Seconds between requests to GovInfo |
+| `CONGRESS_CACHE_DIR` | `<repo>/cache/congress` | Where the stats files are written and read |
+| `GOVINFO_RAW_DIR` | `<repo>/data/govinfo` | Where GovInfo's zips and listings are kept |
+
+Requests to GovInfo go out one at a time, 2 seconds apart. Its `robots.txt` set no crawl delay when read on 2026-12-03 (D-044).
+
+**Raw files.** Each zip is kept in `data/govinfo/<N>/` beside the listing GovInfo served for it and `stamps.json`, which records GovInfo's timestamp for each kept zip. Git ignores that folder; the nightly job's copies are discarded with its runner. A zip is requested only when the kept copy is missing or GovInfo's timestamp for it has changed. `--offline` requests nothing. It refuses to run when a kept zip is older than the one the stats file was built from, which happens for the current Congress after the nightly job commits a newer file; run without `--offline` then.
+
+**Nightly refresh.** `.github/workflows/refresh-congress.yml` runs `backend/refresh_congress.py --newest 2` on GitHub Actions every night at 09:43 UTC and commits `cache/congress/` to `main`. Because the check time moves even on a quiet night, there is one small commit every night (D-049); the page shows "Last verified" as a warning when the newest Congress has gone more than 36 hours without one. The two Congresses are refreshed separately: one that fails its checks keeps its last good file and fails the job, and the other is still committed. A new Congress is picked up without a code change once GovInfo serves all four of its type folders; until then it is skipped (D-061). The workflow runs only on its schedule or when started by hand from the Actions tab, never on push or pull request. Finished Congresses are not part of the nightly job; rebuild one with `--congress N`.
+
+**Independent check.** `backend/scripts/reconcile_congress.py data/govinfo/119 --congress 119` reads the kept zips with a second reader that shares no code with the parser. Check 1 compares the two on every file (sponsor, cosponsors, original cosponsors, laws) and must find no disagreement. Check 2 looks for the two pieces of evidence behind each law. Check 3 compares the files in each zip with GovInfo's listing and the stats file with a tally from the second reader. With `CONGRESS_API_KEY` in the environment it also compares bill and law counts with the Congress.gov API (six requests); a difference there fails the run only with `--strict-api`. One difference is expected: Congress.gov counts reserved House bill numbers that GovInfo publishes no file for, 60 across ten Congresses when read on 2026-12-03 (D-059).
 
 ### Illinois data
 
@@ -132,7 +166,7 @@ Each run requests from ILGA only the bill files whose timestamp in ILGA's direct
 | `IL_RAW_DIR` | `<repo>/data/ilga` | Where ILGA's raw files are kept |
 | `IL_DATABASE_PATH` | `backend/congress_stats.db` | SQLite file holding the Illinois tables; ships with the code |
 
-Illinois tables do not follow `DATABASE_PATH`, so a host that keeps the Congress database on a persistent disk still serves the Illinois data committed by the nightly job.
+Nothing reads `DATABASE_PATH` any more; it belonged to the Congress build that used to run inside the web server. The Illinois tables never followed it, so a host that still sets it serves the Illinois data committed by the nightly job.
 
 The defaults are slow on purpose: ILGA's `robots.txt` asks for a 10-second crawl delay. Every request to ILGA, retries included, goes out one at a time and waits 10 seconds after the previous response. A session whose roughly 10,000 bill files we do not yet hold therefore takes about 7 nightly runs at the default cap, or about 29 hours in one run with `IL_MAX_FETCH_PER_RUN=0`; later runs request only what changed. Do not lower `IL_REQUEST_DELAY` against ILGA (decision D-024 in `docs/decisions.md`); that override is for the test suite. ILGA's `robots.txt` also asks automated systems to prefer its file repository, `https://ftp.ilga.gov/`, which carries the same folders.
 

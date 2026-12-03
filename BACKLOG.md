@@ -107,7 +107,7 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Links: `docs/il-103-load-report.md`; D-023 to D-037; merged to `main` on Devin's instruction (D-032)
 
 ### B-08 The Congress data we hold and show is checked against the source and is current
-- Status: In progress
+- Status: In review
 - Tier: 1
 - Priority: 2
 - Why: "We need to check the data that we have for congress ... and make sure that the data we are displaying now is up to date" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 6)
@@ -118,11 +118,11 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
   - A report in `docs/` lists every mismatch, and `.claude/data-dictionary.md` gains entries for the Congress stats files and raw zips
 - Verify: the comparison command the item adds, plus `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
 - Out of scope: the scheduled refresh (B-10); fixing parser faults (B-09)
-- Needs from Devin: the Congress.gov API key, only if totals should also be cross-checked against the API
-- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 3 and 5); D-039 to D-041
+- Needs from Devin: approval to push (checkpoint B). The third acceptance line can only be checked after the deploy (plan step 8)
+- Links: `docs/congress-pipeline-report.md`; `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 3 and 5); D-039 to D-041
 
 ### B-09 The code that parses and charts Congress data is verified correct
-- Status: In progress
+- Status: In review
 - Tier: 1
 - Priority: 1
 - Why: "we need to verify the code we have to parse and visualize data is correct" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 7)
@@ -133,26 +133,26 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
   - Findings and fixes are in a report in `docs/`
 - Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`, plus the script
 - Out of scope: redesigning any chart; a fault that needs more than one module comes back as a new item
-- Needs from Devin: nothing
-- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 1 to 3); the Illinois version of this work: `docs/il-data-fix-report.md`
+- Needs from Devin: approval to push (checkpoint B)
+- Links: `docs/congress-pipeline-report.md`; `backend/scripts/reconcile_congress.py`; `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 1 to 3 and 5); the Illinois version of this work: `docs/il-data-fix-report.md`
 
 ### B-10 Congress data refreshes on a schedule and the page follows
-- Status: In progress
+- Status: In review
 - Tier: 2
 - Priority: 3
 - Why: "make a cron job that updates it automatically" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 6) and "We need to make sure we verify that with the cron job and after we update the data that the visualizations and tables on the page update" (line 9)
 - Acceptance:
   - A scheduled job refreshes the current Congress every day with nobody starting it
   - After a run, the live table, cards and leaderboards show the new data with no manual step (the Illinois version failed this once: D-022)
-  - A run with no upstream change writes nothing, and a failed run is visible
+  - A run with no upstream change downloads and rebuilds nothing and rewrites only the file's check time, so there is one small commit a night (changed from "writes nothing" by D-049, which is still OPEN); a failed run is visible
   - No billed CI runs
 - Verify: a successful scheduled run, then the live site's totals against the source
 - Out of scope: past Congresses that no longer change
 - Needs from Devin: approval to push (checkpoint B). The spec is the plan approved on 2026-12-03: a GitHub Actions job that commits `cache/congress/`, built from GovInfo bulk files, with no key
-- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 7 and 8); D-002, D-015, D-022, D-039, D-047
+- Links: `docs/congress-pipeline-report.md`; `.github/workflows/refresh-congress.yml`; `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (steps 7 and 8); D-002, D-015, D-022, D-039, D-047, D-049, D-061
 
 ### B-11 The Congress selector lists only Congresses whose data is verified
-- Status: In progress
+- Status: In review
 - Tier: 2
 - Priority: 7
 - Why: "We need to make sure that the drop down selector for which congress only shows a congress if we verified that we have all the data for it, and for the current congress if we verified we have all data up to yesterday" (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226, line 8)
@@ -164,8 +164,8 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
   - The check's result and date are stored and can be read from the API
 - Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
 - Out of scope: the Illinois session selector
-- Needs from Devin: nothing; the spec is the plan approved on 2026-12-03
-- Links: `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (step 4); B-08, B-10; D-041, D-042, D-048
+- Needs from Devin: approval to push (checkpoint B); the spec is the plan approved on 2026-12-03
+- Links: `docs/congress-pipeline-report.md`; `.claude/plans/congress-pipeline.md`; branch `feat/congress-bulk-pipeline` (step 4); B-08, B-10; D-041, D-042, D-048
 
 ### B-12 The General Assembly network graph is intuitive and useful
 - Status: Needs spec
@@ -193,3 +193,44 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Out of scope: the Illinois tabs
 - Needs from Devin: Hide both tabs for Congress now, and fill them later from the bulk files? Recommended: yes.
 - Links: `.claude/plans/congress-pipeline.md` ("Not in this plan")
+
+### B-14 A visitor cannot pass the admin check by sending a header
+- Status: Needs decision
+- Tier: 1
+- Priority: 12
+- Why: found while retiring the old Congress build on 2026-12-03, not from a to-do file. `/api/il-stats?refresh=true` starts an Illinois rebuild, and the requests to ILGA that go with it, for any address in `ADMIN_IP_ALLOWLIST`. The address is taken from the first value of the `X-Forwarded-For` header (`_get_client_ip` in `backend/main.py`), which the visitor's own request can set. The weakness was there before the Congress work and was not changed by it.
+- Acceptance:
+  - A request that sets `X-Forwarded-For` to an allowed address from outside starts no rebuild (a test)
+  - The nightly job and `refresh_illinois.py` still refresh Illinois
+  - The decision is recorded in `docs/decisions.md`
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: any other change to the Illinois routes
+- Needs from Devin: Remove the rebuild from the web route altogether, now that the nightly job and the command line do it, instead of repairing the address check? Recommended: yes. It also removes the need for `ADMIN_IP_ALLOWLIST`.
+- Links: D-060; `backend/tests/test_api_build_retired.py`
+
+### B-15 The committed database holds no tables of the retired Congress build
+- Status: Needs decision
+- Tier: 1
+- Priority: 13
+- Why: found on 2026-12-03, not from a to-do file. `backend/congress_stats.db` ships with the code for the Illinois tables, and still carries the old Congress build's tables: `bills` with 3,250 rows, and `bill_cosponsors`, `legislators`, `laws` and `cache_metadata` empty. No code reads them since the build was removed.
+- Acceptance:
+  - The five tables are gone from the committed database and the `il_*` tables are unchanged (row counts before and after)
+  - The Illinois routes return what they returned before
+  - `.claude/data-dictionary.md` no longer mentions the old tables
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`, plus the row counts
+- Out of scope: renaming the database file
+- Needs from Devin: Drop the five old tables from the committed database? Recommended: yes; git keeps the earlier file. Pull first: the Illinois nightly job commits to the same file
+- Links: `.claude/data-dictionary.md`; D-039
+
+### B-16 The page escapes text that comes from source files
+- Status: Ready
+- Tier: 1
+- Priority: 14
+- Why: found on 2026-12-03 while reviewing the Congress pipeline, not from a to-do file. `frontend/static/app.js` builds the Congress and Illinois tables and the leaderboard as HTML strings and puts names, parties, states and districts into them as they come from the stats files. The nightly jobs now carry text from GovInfo and ILGA to the live page with nobody reading it first, so markup in a member's name at the source would run in a visitor's browser.
+- Acceptance:
+  - A row whose name contains `<img src=x onerror=alert(1)>` shows that text and creates no element (checked by loading the page with such a stats file)
+  - The Congress table, the Illinois table and the leaderboard look the same as before for real data
+- Verify: load the page locally with a doctored stats file; `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`
+- Out of scope: the network graph and timeline, unless they write source text as HTML too (check and say)
+- Needs from Devin: nothing
+- Links: `docs/congress-pipeline-report.md` ("Known limits")

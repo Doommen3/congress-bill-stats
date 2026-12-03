@@ -18,23 +18,35 @@ cd backend && python -m pytest tests/test_il_collection.py::TestRawFiles::test_o
 python backend/refresh_illinois.py --session 104            # request only what changed at ILGA
 python backend/refresh_illinois.py --session 103 --full --offline   # re-parse kept files, no requests
 python backend/scripts/reconcile_il_sponsors.py data/ilga/104/bills --session 104   # parser cross-check
+
+# Congress data
+python backend/refresh_congress.py --congress 119             # one Congress; downloads only the zips that changed at GovInfo
+python backend/refresh_congress.py --congress 119 --offline   # rebuild from kept zips, no requests
+python backend/refresh_congress.py --newest 2                 # what the nightly job runs
+python backend/scripts/reconcile_congress.py data/govinfo/119 --congress 119   # independent check; must exit 0
 ```
 
 - There is no lint step and no frontend build; `frontend/static/` is served as is.
-- `tests/conftest.py` points the database, cache and raw-file folders at a temp directory and sets `IL_REQUEST_DELAY=0`, so tests never touch repo data.
+- `tests/conftest.py` points the database, cache and raw-file folders at a temp directory and sets `IL_REQUEST_DELAY=0` and `GOVINFO_REQUEST_DELAY=0`, so tests never touch repo data.
 - `tests/test_live_factual_accuracy.py` is skipped unless `RUN_LIVE_FACT_CHECKS=1`. It contacts the live site and official sources; ask before running it.
 
 ## Architecture
 
-One FastAPI app (`backend/main.py`) serves the static page and the JSON API. Behind it are two pipelines that share nothing but the page.
+One FastAPI app (`backend/main.py`) serves the static page and the JSON API. Behind it are two pipelines that share nothing but the page. Both are built offline and shipped as committed data.
 
-**U.S. Congress: built on demand inside the web process.** `build_stats()` in `main.py` pulls bills, sponsors and laws from the Congress.gov API (needs `CONGRESS_API_KEY`), takes cosponsors from the API or from GovInfo's BILLSTATUS bulk XML (`bulk_bill_status.py`, `govinfo_bulk_sync.py`), and writes to SQLite through `database.py` (`DATABASE_PATH`) plus `cache/stats_<congress>.json`. `/api/stats` serves the cache. Rebuilds and cold builds are admin-only (`ADMIN_IP_ALLOWLIST`); a non-admin request with no cache gets 503. Nothing refreshes Congress data on a schedule yet (`BACKLOG.md` B-10).
+**U.S. Congress: one committed file per Congress, no database.** `refresh_congress.py` calls `congress_stats.build_congress_stats()`, which reads GovInfo's BILLSTATUS bulk zips, runs its checks and writes `cache/congress/stats_<N>.json` with a `verification` block. A failed check writes nothing and leaves the last good file. `/api/stats` returns that file, read by absolute repo path (`CONGRESS_CACHE_DIR`); `/api/congresses` lists only files marked complete; a Congress not listed gives 404. The web process builds nothing for Congress and needs no API key.
+
+- The build that used to run inside the web process (Congress.gov API, `database.py`, `DATABASE_PATH`, `CACHE_DIR`, `/api/refresh-status`) was removed (D-039). `tests/test_api_build_retired.py` pins that; do not bring it back.
+- `.github/workflows/refresh-congress.yml` runs `refresh_congress.py --newest 2` nightly and commits `cache/congress/` to `main` (schedule or manual start only). It commits every night, because the file's check time moves even when GovInfo is unchanged (D-049). Pull before rebuilding locally.
+- The 108th to 118th are finished and static. The two newest Congresses GovInfo lists are the ones refreshed, so a new Congress needs no code change (D-061).
+- `reconcile_congress.py` is the independent check, with its own reader. It must exit 0 for a Congress before its file is committed by hand. `CONGRESS_API_KEY` is used only by its optional check 3c.
 
 **Illinois General Assembly: built offline, shipped as committed data.** `refresh_illinois.py` calls `illinois_stats.build_il_stats()`, which reads ILGA's bulk XML and writes the `il_*` tables and `cache/illinois/il_stats_<session>.json`. The table reads that JSON file; the timeline and network endpoints read the database.
 
-- The Illinois tables live in the database file committed with the code, `backend/congress_stats.db`, addressed by `IL_DATABASE_PATH`. This is deliberately separate from `DATABASE_PATH`, which the host keeps on its own disk (decision D-022). Do not merge the two settings.
+- The Illinois tables live in the database file committed with the code, `backend/congress_stats.db`, addressed by `IL_DATABASE_PATH`. Nothing reads `DATABASE_PATH` any more, but a host may still set it; the Illinois tables must not follow it (decision D-022).
 - Deploying Illinois data means committing that database and `cache/illinois/` to `main`; the host redeploys from `main`. `.github/workflows/refresh-illinois.yml` does this nightly for session 104 (schedule or manual start only; a push triggers no workflow). Pull before rebuilding locally, because the nightly job commits to the same files.
 - Session 103 is finished and static. Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
+- `/api/il-stats?refresh=true` starts an Illinois rebuild only for an address in `ADMIN_IP_ALLOWLIST`; anyone else gets the cached file (D-060).
 
 ## ILGA request rules
 
@@ -53,6 +65,23 @@ These are standing decisions (D-024, D-033, D-037 in `docs/decisions.md`), not s
 - ILGA's member file is the roster at session end. A sponsor who left earlier matches nobody unless seeded as a former member; a member who served in both chambers gets one row per chamber.
 - A Public Act is detected from two wordings: "Public Act . . . NNN-NNNN" and "Governor Item/Reduction Veto PA NNN-NNNN" (D-029).
 - Collective entries such as "All Senators" are not people and are not stored.
+
+## GovInfo request rules
+
+Standing decisions D-044 and D-052.
+
+- Every request to GovInfo goes through `govinfo_get` in `congress_stats.py`, which sends one request at a time and waits 2 seconds after the previous response. One-off `curl` or script requests wait 2 seconds too.
+- Never request a zip already held. Zips, the listing served with each and `stamps.json` are kept in `data/govinfo/<N>/`, which git ignores; do not commit it.
+- A zip is requested only when a rebuild is needed and the kept copy is missing or GovInfo's timestamp differs from `stamps.json`. `--offline` requests nothing and refuses to run when a kept zip is older than the one the stats file was built from.
+
+## Congress parsing rules that the code alone does not explain
+
+- Only hr, s, hjres and sjres are counted (D-040). Simple and concurrent resolutions are not downloaded.
+- Sponsors, cosponsors, laws and actions are read from the direct children of `<bill>` only. Amendments inside the same file carry their own `sponsors` and `cosponsors`.
+- A measure is a law only when its file says so twice: a `<laws>` entry and a "Became Public/Private Law No:" action, or a "Signed by President." action where the file has no such action at all (D-053, D-056). GovInfo's files can be wrong (H.R. 766 of the 119th names S. 766's law); a law named once is set aside, not counted. Do not loosen this to make a build pass.
+- Rows are keyed by (Bioguide id, chamber); `total_legislators` counts people, not rows (D-051). Name, party and state come from the member's most recent measure in that chamber.
+- Some measures name no sponsor (reserved House numbers, four debt-limit joint resolutions that became law). They count as bills, and as laws where enacted, on nobody's row (D-055, D-059).
+- Congress.gov counts reserved House bill numbers that GovInfo publishes no file for, so check 3c shows a small difference in House bills (D-059).
 
 ## Project records
 

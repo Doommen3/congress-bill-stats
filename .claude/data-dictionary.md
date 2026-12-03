@@ -2,7 +2,7 @@
 
 Structure of the durable datasets in this repo. Check here before profiling; if this file and the data disagree, verify, fix the entry and say so. Totals and their ground truth are in `docs/il-103-load-report.md` and `docs/il-data-fix-report.md`.
 
-The Illinois tables and the new Congress stats files are recorded. The old Congress tables in the database (`bills`, `bill_cosponsors`, `legislators`, `laws`, `cache_metadata`) have no entry; they belong to the API build that `.claude/plans/congress-pipeline.md` step 6 retires.
+The Illinois tables and the Congress stats files are recorded. The committed database still holds the tables of the retired Congress build (`bills` with 3,250 rows; `bill_cosponsors`, `legislators`, `laws` and `cache_metadata` empty; counted 2026-12-03). No code reads them and they have no entry here; removing them is `BACKLOG.md` B-15.
 
 ## il_bills
 - **Where:** `backend/congress_stats.db` (SQLite, committed; path set by `IL_DATABASE_PATH`) · **Format:** SQLite table
@@ -65,7 +65,7 @@ The Illinois tables and the new Congress stats files are recorded. The old Congr
 - **Natural key:** (`bioguideId`, `chamber`) — unique in all twelve files, checked by `reconcile_congress.py` check 3b on 2026-12-03. `bioguideId` alone is not unique: a member who served in both chambers has two rows (none to two members a Congress; 1 in the 119th)
 - **Joins:** none stored. Bill-level data is not kept; totals are re-derived from the raw zips below
 - **Quirks:** counts cover hr, s, hjres and sjres only (D-040). Name, party and state are those on the member's most recent bill in that chamber. A law is counted only when the bill file names it twice: a `<laws>` entry and a "Became ... Law No:" action, or a signing action where the file has no such action (D-053, D-056). `enacted_total` = `public_law_count` + `private_law_count`. Totals: `sum(sponsored_total) + bills_without_sponsor = total_bills` and `sum(enacted_total) + laws_without_sponsor = total_laws`; four enacted measures in the 108th to 111th name no sponsor and sit on no row (D-055). Reserved House numbers count as bills where GovInfo publishes a file (D-059). `verified_at` moves every night the listing still matches; `generated_at` does not (D-049)
-- **Provenance / refresh:** `backend/refresh_congress.py --congress N` (`congress_stats.build_congress_stats`). The 108th to 118th are finished Congresses, built once on 2026-12-03. Not yet scheduled; the nightly job is step 7 of the plan
+- **Provenance / refresh:** `backend/refresh_congress.py --congress N` (`congress_stats.build_congress_stats`). The 108th to 118th are finished Congresses, built once on 2026-12-03. `.github/workflows/refresh-congress.yml` runs `--newest 2` every night at 09:43 UTC: the two newest Congresses GovInfo lists are checked, and rebuilt when a zip changed (D-061). No scheduled run has happened yet (as of 2026-12-03; the workflow is not on `main` until the branch is merged)
 
 ## GovInfo raw files
 - **Where:** `data/govinfo/<N>/` on Devin's Mac (ignored by git, not pushed; folder set by `GOVINFO_RAW_DIR`) · **Format:** four zips of XML, four JSON listings, one JSON stamps file per Congress
