@@ -1346,7 +1346,6 @@ def api_il_stats(
     # Synchronous refresh (admin-only or cache miss for admin)
     incremental = not full
     stats = il_stats.build_il_stats(session, incremental=incremental)
-    il_stats.save_il_cache(session, stats)
     return JSONResponse(stats)
 
 

@@ -12,7 +12,6 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from html.parser import HTMLParser
 
 import certifi
 import requests
@@ -80,28 +79,13 @@ SUFFIX_PATTERN = re.compile(r',?\s+(Jr\.?|Sr\.?|II|III|IV|V)$', re.IGNORECASE)
 _il_refresh_status: Dict[int, Dict[str, Any]] = {}
 
 
-# =======================
-# HTML Directory Parser
-# =======================
-class DirectoryListingParser(HTMLParser):
-    """Parse HTML directory listing to extract file links."""
-
-    def __init__(self):
-        super().__init__()
-        self.files = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag == 'a':
-            for name, value in attrs:
-                if name == 'href' and value and not value.startswith('?'):
-                    # Handle both relative and absolute paths
-                    if value.startswith('/'):
-                        # Extract just the filename from absolute paths
-                        filename = value.rsplit('/', 1)[-1]
-                        if filename and filename.endswith('.xml'):
-                            self.files.append(filename)
-                    else:
-                        self.files.append(value)
+# A row of ILGA's directory listing:
+#  2/18/2025 11:22 PM         1568 <A HREF="/ftp/.../10400HB0001.xml">10400HB0001.xml</A><br>
+BILL_FILE_PATTERN = re.compile(r'(\d{3})00(HB|SB)(\d+)\.xml$', re.IGNORECASE)
+LISTING_ROW_PATTERN = re.compile(
+    r'(\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}\s*[AP]M)\s+\d+\s+<A\s+HREF="[^"]*?([^"/]+\.xml)"',
+    re.IGNORECASE,
+)
 
 
 # =======================
@@ -174,12 +158,10 @@ def il_fetch_xml(url: str) -> str:
     return content
 
 
-def il_fetch_directory_listing(url: str) -> List[str]:
-    """Fetch and parse directory listing to get file names."""
+def il_fetch_directory_listing(url: str) -> Dict[str, str]:
+    """Fetch a directory listing; returns {filename: ILGA's timestamp text for it}."""
     resp = il_http_get(url)
-    parser = DirectoryListingParser()
-    parser.feed(resp.text)
-    return parser.files
+    return {name: " ".join(stamp.split()) for stamp, name in LISTING_ROW_PATTERN.findall(resp.text)}
 
 
 # =======================
@@ -248,6 +230,7 @@ def _create_member_stats_record(member: Dict[str, Any]) -> Dict[str, Any]:
         "party": member["party"],
         "chamber": member["chamber"],
         "district": member["district"],
+        "former": bool(member.get("is_former")),
         "sponsored_total": 0,
         "primary_sponsor_total": 0,
         "chief_co_sponsor_total": 0,
@@ -643,75 +626,53 @@ def _coerce_json_list(value: Any) -> List[str]:
 
 class ILNameMatcher:
     """
-    Handles sponsor name matching to member records.
-    Uses multiple lookup strategies for fuzzy matching.
+    Matches sponsor names to members of one chamber: exact name, then
+    first + last, then last name when it is unique in that chamber.
     """
 
     def __init__(self, members: List[Dict[str, Any]]):
         self.members = members
-        self.lookup_exact = {}  # Exact normalized name -> member
-        self.lookup_simple = {}  # First + last name -> member
-        self.lookup_last = {}  # Last name -> list of members
+        self.lookup_exact = {}  # (chamber, normalized name) -> member
+        self.lookup_simple = {}  # (chamber, "first last") -> member
+        self.lookup_last = {}  # (chamber, last name) -> list of members
         self.unmatched: List[Dict[str, Any]] = []
 
         self._build_lookups()
 
     def _build_lookups(self):
-        """Build multiple lookup dictionaries for matching."""
+        """Build multiple lookup dictionaries for matching, scoped by chamber."""
         for m in self.members:
+            chamber = m.get("chamber", "")
             name = m.get("name", "")
             first = m.get("first_name", "")
             last = m.get("last_name", "")
 
-            # Exact normalized name
             exact_key = normalize_name(name)
             if exact_key:
-                self.lookup_exact[exact_key] = m
+                self.lookup_exact[(chamber, exact_key)] = m
 
-            # First + last name (no middle)
             if first and last:
-                simple_key = f"{first.lower()} {last.lower()}"
-                if simple_key not in self.lookup_simple:
-                    self.lookup_simple[simple_key] = m
+                self.lookup_simple.setdefault((chamber, f"{first.lower()} {last.lower()}"), m)
 
-            # Last name only (for disambiguation)
             if last:
-                last_lower = last.lower()
-                if last_lower not in self.lookup_last:
-                    self.lookup_last[last_lower] = []
-                self.lookup_last[last_lower].append(m)
+                self.lookup_last.setdefault((chamber, last.lower()), []).append(m)
 
-    def match(self, sponsor_name: str, chamber: str = None) -> Optional[Dict[str, Any]]:
-        """
-        Match sponsor name to member record.
-        Tries multiple strategies: exact -> simple -> last name with chamber filter.
-        """
+    def match(self, sponsor_name: str, chamber: str) -> Optional[Dict[str, Any]]:
+        """Match a sponsor name to a member of `chamber`, or None."""
         if not sponsor_name:
             return None
 
-        # Strategy 1: Exact normalized match
         exact_key = normalize_name(sponsor_name)
-        if exact_key in self.lookup_exact:
-            return self.lookup_exact[exact_key]
+        if (chamber, exact_key) in self.lookup_exact:
+            return self.lookup_exact[(chamber, exact_key)]
 
-        # Strategy 2: First + last name match (ignores middle name)
         simple_key = normalize_name_for_lookup(sponsor_name)
-        if simple_key in self.lookup_simple:
-            return self.lookup_simple[simple_key]
+        if (chamber, simple_key) in self.lookup_simple:
+            return self.lookup_simple[(chamber, simple_key)]
 
-        # Strategy 3: Last name match with chamber filter
         parts = exact_key.split()
         if parts:
-            last_name = parts[-1]
-            candidates = self.lookup_last.get(last_name, [])
-
-            # Filter by chamber if provided
-            if chamber and candidates:
-                chamber_filtered = [m for m in candidates if m.get("chamber") == chamber]
-                if len(chamber_filtered) == 1:
-                    return chamber_filtered[0]
-
-            # If only one candidate with that last name, use it
+            candidates = self.lookup_last.get((chamber, parts[-1]), [])
             if len(candidates) == 1:
                 return candidates[0]
 
@@ -975,17 +936,18 @@ class ILDataFetcher:
 
         return house_members, senate_members
 
-    def fetch_bill_list(self) -> List[str]:
-        """Get list of bill XML filenames from directory listing."""
+    def fetch_bill_list(self) -> Dict[str, str]:
+        """Get {bill XML filename: ILGA's timestamp for it} from the directory listing, HB and SB only."""
+        time.sleep(IL_REQUEST_DELAY)
         try:
             files = il_fetch_directory_listing(self.bills_url)
             # Filter to HB and SB files only (exclude amendments, resolutions, etc. for now)
-            bill_files = [f for f in files if re.match(r'\d{3}00(HB|SB)\d+\.xml', f, re.IGNORECASE)]
+            bill_files = {f: stamp for f, stamp in files.items() if BILL_FILE_PATTERN.match(f)}
             print(f"[il_fetch] Found {len(bill_files)} bill XML files", flush=True)
             return bill_files
         except Exception as e:
             print(f"[il_fetch] Error fetching bill list: {e}", flush=True)
-            return []
+            return {}
 
     def fetch_bill(self, filename: str) -> Optional[Dict[str, Any]]:
         """Fetch and parse a single bill XML."""
@@ -1082,468 +1044,286 @@ def save_il_cache(ga_session: int, data: Dict[str, Any]) -> None:
 
 
 # =======================
-# Helper: Rebuild stats from database
+# Roster: current members, former members, aliases
 # =======================
-def _rebuild_stats_from_db(ga_session: int, all_members: List[Dict[str, Any]], matcher: ILNameMatcher) -> Dict[str, Any]:
-    """Rebuild stats from existing database records without fetching."""
-    print(f"[il_build] Rebuilding stats from database for session {ga_session}", flush=True)
+ROSTER_FIELDS = ("chamber", "district", "name", "first_name", "last_name", "party", "title")
 
-    # Load all bills from database
-    db_bills = il_db.get_all_bills_for_session(ga_session)
-    print(f"[il_build] Loaded {len(db_bills)} bills from database", flush=True)
 
-    # Aggregate stats
-    by_member: Dict[str, Dict[str, Any]] = {}
+def _load_roster_overrides(ga_session: int) -> Dict[str, Any]:
+    """The session's entry in the overrides file: {"aliases": {...}, "former_members": [...]}."""
+    if not os.path.exists(IL_ROSTER_OVERRIDES_PATH):
+        return {}
+    with open(IL_ROSTER_OVERRIDES_PATH, encoding="utf-8") as f:
+        return json.load(f).get(str(ga_session), {})
+
+
+def _alias(name: Optional[str], aliases: Dict[str, str]) -> Optional[str]:
+    """Map a name as ILGA wrote it to the member's current name. aliases is keyed by normalize_name()."""
+    if not name:
+        return name
+    return aliases.get(normalize_name(name), name)
+
+
+def _apply_aliases(bill: Dict[str, Any], aliases: Dict[str, str]) -> None:
+    for field in ("primary_sponsor_name", "alt_chief_sponsor"):
+        bill[field] = _alias(bill.get(field), aliases)
+    for field in ("chief_co_sponsors", "co_sponsors", "alt_chief_co_sponsors", "alt_co_sponsors"):
+        bill[field] = [_alias(name, aliases) for name in bill.get(field) or []]
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^\w]+", "-", name.lower()).strip("-")
+
+
+def _build_roster(
+    ga_session: int,
+    current: List[Dict[str, Any]],
+    seeded_former: List[Dict[str, Any]],
+    stored: List[Dict[str, Any]],
+    aliases: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """
+    Current members plus former members: those seeded in the overrides file, and any
+    stored legislator whose chamber and name (after alias mapping) is not in the current
+    roster, keeping the stored party and district. A current member wins over a former
+    entry with the same chamber and name. Former ids are {session}-{chamber}-former-{slug}.
+    """
+    def key(member: Dict[str, Any]) -> Tuple[str, str]:
+        return member["chamber"], normalize_name(_alias(member["name"], aliases))
+
+    roster = [dict(m, is_former=False) for m in current]
+    taken = {key(m) for m in current}
+
+    seeded = []
+    for m in seeded_former:
+        parts = SUFFIX_PATTERN.sub("", m["name"].strip()).split()
+        seeded.append(dict(m, first_name=parts[0], last_name=parts[-1], title=None))
+
+    for m in seeded + stored:
+        if key(m) in taken:
+            continue
+        taken.add(key(m))
+        former = {field: m.get(field) for field in ROSTER_FIELDS}
+        former.update(
+            member_id=f"{ga_session}-{m['chamber']}-former-{_slug(m['name'])}",
+            ga_session=ga_session,
+            is_former=True,
+        )
+        roster.append(former)
+    return roster
+
+
+def _roster_signature(members: List[Dict[str, Any]]) -> Dict[str, tuple]:
+    return {
+        m["member_id"]: tuple(m.get(field) for field in ROSTER_FIELDS) + (bool(m.get("is_former")),)
+        for m in members
+    }
+
+
+# =======================
+# Stats
+# =======================
+def _bill_chamber(bill: Dict[str, Any]) -> str:
+    return "house" if (bill.get("bill_type") or "").lower().startswith("h") else "senate"
+
+
+def _bill_id_for_file(filename: str, ga_session: int) -> str:
+    match = BILL_FILE_PATTERN.match(filename)
+    return f"{ga_session}-{match.group(2).lower()}-{int(match.group(3))}"
+
+
+def _resolve_sponsor_id(bill: Dict[str, Any], matcher: ILNameMatcher) -> Optional[str]:
+    """The primary sponsor's member id, matched in the bill's own chamber (HB House, SB Senate)."""
+    member = matcher.match(bill.get("primary_sponsor_name") or bill.get("sponsor_name_raw"), _bill_chamber(bill))
+    return member["member_id"] if member else None
+
+
+def compute_il_stats(
+    ga_session: int,
+    bills: List[Dict[str, Any]],
+    roster: List[Dict[str, Any]],
+    matcher: ILNameMatcher,
+    current_member_count: int,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """
+    Stats for a session from its stored bills (sponsor_member_id already resolved) and
+    roster. Every roster member gets a row. Second-chamber sponsors are never counted
+    (D-001). Returns (stats, laws).
+    """
+    by_member = {m["member_id"]: _create_member_stats_record(m) for m in roster}
     laws: List[Dict[str, Any]] = []
     unmatched_count = 0
 
-    for bill in db_bills:
-        sponsor_id = bill.get("sponsor_member_id")
-        primary_name = bill.get("primary_sponsor_name") or bill.get("sponsor_name_raw")
-
-        if not sponsor_id and primary_name:
-            # Try to match sponsor
-            bill_type = bill.get("bill_type", "").lower()
-            chamber = "house" if bill_type in ("hb", "hr", "hjr", "hjrca") else "senate"
-            member = matcher.match(primary_name, chamber)
-            if member:
-                sponsor_id = member["member_id"]
-
-        if not sponsor_id:
-            unmatched_count += 1
-            continue
-
-        # Get member info
-        member_info = next((m for m in all_members if m["member_id"] == sponsor_id), None)
-        if not member_info:
-            unmatched_count += 1
-            continue
-
-        # Initialize or update member record
-        if sponsor_id not in by_member:
-            by_member[sponsor_id] = {
-                "memberId": sponsor_id,
-                "sponsorName": member_info["name"],
-                "party": member_info["party"],
-                "chamber": member_info["chamber"],
-                "district": member_info["district"],
-                "sponsored_total": 0,
-                "primary_sponsor_total": 0,
-                "chief_co_sponsor_total": 0,
-                "co_sponsor_total": 0,
-                "enacted_total": 0,
-                "public_act_numbers": [],
-            }
-
-        by_member[sponsor_id]["sponsored_total"] += 1
-        by_member[sponsor_id]["primary_sponsor_total"] += 1
-
-        # Count chief co-sponsors and co-sponsors
-        bill_type = bill.get("bill_type", "").lower()
-        fallback_chamber = "house" if bill_type in ("hb", "hr", "hjr", "hjrca") else "senate"
-
-        chief_co = _coerce_json_list(bill.get("chief_co_sponsors"))
-        for name in chief_co:
-            chamber_hint = _infer_chamber_from_name(name) or fallback_chamber
-            member = matcher.match(name, chamber_hint)
-            if not member:
-                unmatched_count += 1
-                continue
-            member_id = member["member_id"]
-            if member_id not in by_member:
-                by_member[member_id] = {
-                    "memberId": member_id,
-                    "sponsorName": member["name"],
-                    "party": member["party"],
-                    "chamber": member["chamber"],
-                    "district": member["district"],
-                    "sponsored_total": 0,
-                    "primary_sponsor_total": 0,
-                    "chief_co_sponsor_total": 0,
-                    "co_sponsor_total": 0,
-                    "enacted_total": 0,
-                    "public_act_numbers": [],
-                }
-            by_member[member_id]["chief_co_sponsor_total"] += 1
-
-        co_sponsors = _coerce_json_list(bill.get("co_sponsors"))
-        for name in co_sponsors:
-            chamber_hint = _infer_chamber_from_name(name) or fallback_chamber
-            member = matcher.match(name, chamber_hint)
-            if not member:
-                unmatched_count += 1
-                continue
-            member_id = member["member_id"]
-            if member_id not in by_member:
-                by_member[member_id] = {
-                    "memberId": member_id,
-                    "sponsorName": member["name"],
-                    "party": member["party"],
-                    "chamber": member["chamber"],
-                    "district": member["district"],
-                    "sponsored_total": 0,
-                    "primary_sponsor_total": 0,
-                    "chief_co_sponsor_total": 0,
-                    "co_sponsor_total": 0,
-                    "enacted_total": 0,
-                    "public_act_numbers": [],
-                }
-            by_member[member_id]["co_sponsor_total"] += 1
-
-        # Check if enacted
-        if bill.get("public_act_number"):
-            by_member[sponsor_id]["enacted_total"] += 1
-            by_member[sponsor_id]["public_act_numbers"].append(bill["public_act_number"])
+    bills = sorted(bills, key=lambda b: (b.get("bill_type") or "", b.get("bill_number") or 0))
+    for bill in bills:
+        chamber = _bill_chamber(bill)
+        public_act = bill.get("public_act_number")
+        if public_act:
             laws.append({
-                "public_act_number": bill["public_act_number"],
+                "public_act_number": public_act,
                 "bill_id": bill["bill_id"],
-                "sponsor_member_id": sponsor_id,
+                "sponsor_member_id": bill.get("sponsor_member_id"),
             })
 
-    # Calculate advanced metrics (velocity, bipartisan score)
-    _calculate_advanced_metrics(by_member, db_bills, all_members, matcher)
+        sponsor = by_member.get(bill.get("sponsor_member_id"))
+        if sponsor is None:
+            unmatched_count += 1
+        else:
+            sponsor["sponsored_total"] += 1
+            sponsor["primary_sponsor_total"] += 1
+            if public_act:
+                sponsor["enacted_total"] += 1
+                sponsor["public_act_numbers"].append(public_act)
 
-    # Build response
-    rows = sorted(by_member.values(), key=lambda r: (-r["sponsored_total"], r["sponsorName"] or ""))
+        for field, total in (("chief_co_sponsors", "chief_co_sponsor_total"), ("co_sponsors", "co_sponsor_total")):
+            for name in _coerce_json_list(bill.get(field)):
+                member = matcher.match(name, chamber)
+                if member:
+                    by_member[member["member_id"]][total] += 1
+                else:
+                    unmatched_count += 1
+
+    _calculate_advanced_metrics(by_member, bills, roster, matcher)
+
+    rows = sorted(by_member.values(), key=lambda r: (-r["sponsored_total"], r["sponsorName"] or "", r["memberId"]))
     years = SESSION_YEARS.get(ga_session, f"{ga_session}")
-
     stats = {
         "ga_session": ga_session,
         "years": years,
         "generated_at": int(time.time()),
         "rows": rows,
         "summary": {
-            "total_legislators": len(rows),
-            "total_bills": len(db_bills),
+            "total_legislators": current_member_count,
+            "total_bills": len(bills),
             "total_laws": len(laws),
         },
         "unmatched_sponsors": unmatched_count,
         "note": f"Data from Illinois General Assembly FTP XML files for the {ga_session}th GA ({years}).",
     }
+    return stats, laws
 
-    # Update cache
-    save_il_cache(ga_session, stats)
 
-    print(
-        f"[il_build] Rebuilt from DB: {len(rows)} legislators, {len(db_bills)} bills, {len(laws)} laws",
-        flush=True
-    )
-
-    return stats
+def _without_generated_at(stats: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in stats.items() if k != "generated_at"}
 
 
 # =======================
-# Main aggregation
+# Refresh cycle
 # =======================
+def _fetch_and_store_bills(
+    ga_session: int,
+    fetcher: "ILDataFetcher",
+    filenames: List[str],
+    listing: Dict[str, str],
+    aliases: Dict[str, str],
+    matcher: ILNameMatcher,
+) -> int:
+    """Fetch, parse and store bill files, replacing each whole row. A file that fails stays stale."""
+    print(f"[il_build] Fetching {len(filenames)} new or changed bill files", flush=True)
+    stored, failed = 0, 0
+    batch: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=IL_MAX_WORKERS) as pool:
+        futures = {pool.submit(fetcher.fetch_bill, f): f for f in filenames}
+        for fut in as_completed(futures):
+            bill = fut.result()
+            if not bill:
+                failed += 1
+                continue
+            _apply_aliases(bill, aliases)
+            bill["source_modified"] = listing[futures[fut]]
+            bill["sponsor_member_id"] = _resolve_sponsor_id(bill, matcher)
+            batch.append(bill)
+            if len(batch) >= 100:  # store as we go so a long run keeps its progress
+                il_db.save_il_bills_batch(ga_session, batch)
+                stored += len(batch)
+                batch = []
+    if batch:
+        il_db.save_il_bills_batch(ga_session, batch)
+        stored += len(batch)
+    print(f"[il_build] Stored {stored} bills, {failed} failed (left stale for the next run)", flush=True)
+    return stored
+
+
 def build_il_stats(ga_session: int, incremental: bool = True) -> Dict[str, Any]:
     """
-    Main entry point: fetch all IL data and build statistics.
+    Refresh one GA session from ILGA, store it and return its stats.
 
-    Args:
-        ga_session: The GA session number (e.g., 104)
-        incremental: If True, only fetch bills not already in the database.
-                     If False, fetch all bills (full refresh).
+    Fetches only bill files whose listing timestamp differs from the stored one (every
+    file when incremental=False), at most IL_MAX_FETCH_PER_RUN per run (0 = no cap).
+    Writes nothing, and returns the stored stats, when nothing changed.
     """
-    print(f"[il_build] Starting stats build for IL GA session {ga_session} (incremental={incremental})", flush=True)
-
+    print(f"[il_build] Starting refresh for IL GA session {ga_session} (incremental={incremental})", flush=True)
     fetcher = ILDataFetcher(ga_session)
 
-    # Step 1: Fetch members
+    # 1. Members. Refuse to run on a broken member file, before any write.
     house_members, senate_members = fetcher.fetch_members()
-    all_members = house_members + senate_members
+    if not house_members or not senate_members:
+        raise RuntimeError(
+            f"IL GA {ga_session}: a member file has no members "
+            f"(house={len(house_members)}, senate={len(senate_members)}); nothing written"
+        )
 
-    if not all_members:
-        raise RuntimeError(f"No members found for IL GA session {ga_session}")
-
-    print(f"[il_build] Total members: {len(all_members)}", flush=True)
-
-    # Step 2: Build name matcher
-    matcher = ILNameMatcher(all_members)
-
-    # Step 3: Fetch bill list
-    bill_files = fetcher.fetch_bill_list()
-
-    if not bill_files:
+    # 2. Bill files and ILGA's timestamp for each
+    listing = fetcher.fetch_bill_list()
+    if not listing:
         raise RuntimeError(f"No bill files found for IL GA session {ga_session}")
 
-    # Step 3b: Filter to only new bills if incremental mode
-    # Also check pending bills (without public_act_number) for status updates
-    updated_pending_bills = []
-    if incremental:
-        existing_files = {f.lower() for f in il_db.get_existing_bill_filenames(ga_session)}
-        original_count = len(bill_files)
-        bill_files = [f for f in bill_files if f.lower() not in existing_files]
-        print(f"[il_build] Incremental mode: {original_count} total, {len(existing_files)} existing, {len(bill_files)} new to fetch", flush=True)
-
-        # Step 3c: Check pending bills for status updates (Option 1 & 2)
-        pending_bills = il_db.get_pending_bills_for_update(ga_session)
-        if pending_bills:
-            print(f"[il_build] Checking {len(pending_bills)} pending bills for status updates...", flush=True)
-
-            # Build lookup of pending bills by filename
-            pending_by_file: Dict[str, Dict[str, Any]] = {}
-            for pb in pending_bills:
-                bill_type = pb["bill_type"].upper()
-                bill_number = pb["bill_number"]
-                filename = f"{ga_session}00{bill_type}{bill_number:04d}.xml"
-                pending_by_file[filename.lower()] = pb
-
-            # Re-fetch pending bills to check for updates
-            pending_files = list(pending_by_file.keys())
-            updates_found = 0
-
-            with ThreadPoolExecutor(max_workers=IL_MAX_WORKERS) as pool:
-                futures = {pool.submit(fetcher.fetch_bill, f): f for f in pending_files}
-                for fut in as_completed(futures):
-                    filename = futures[fut]
-                    try:
-                        new_bill = fut.result()
-                        if not new_bill:
-                            continue
-
-                        old_bill = pending_by_file.get(filename.lower())
-                        if not old_bill:
-                            continue
-
-                        # Option 2: Only update if latest_action_date changed
-                        old_date = old_bill.get("latest_action_date") or ""
-                        new_date = new_bill.get("latest_action_date") or ""
-
-                        if new_date != old_date:
-                            # Bill has been updated - check if it's now enacted
-                            bill_id = new_bill.get("bill_id")
-                            if bill_id:
-                                il_db.update_il_bill(bill_id, {
-                                    "public_act_number": new_bill.get("public_act_number"),
-                                    "latest_action_date": new_date,
-                                    "latest_action_text": new_bill.get("latest_action_text"),
-                                })
-                                updated_pending_bills.append(new_bill)
-                                updates_found += 1
-                                if new_bill.get("public_act_number"):
-                                    print(f"[il_build] Bill {bill_id} is now Public Act {new_bill['public_act_number']}", flush=True)
-
-                    except Exception as e:
-                        print(f"[il_build] Error checking pending bill {filename}: {e}", flush=True)
-
-            print(f"[il_build] Updated {updates_found} pending bills with new status", flush=True)
-
-        if not bill_files and not updated_pending_bills:
-            print(f"[il_build] No new bills to fetch, rebuilding stats from database", flush=True)
-            # Load existing bills from database and rebuild stats
-            return _rebuild_stats_from_db(ga_session, all_members, matcher)
-
-    # Step 4: Fetch and parse bills (with parallel fetching, but rate-limited)
-    bills = []
-    errors = 0
-
-    print(f"[il_build] Fetching {len(bill_files)} bills...", flush=True)
-
-    with ThreadPoolExecutor(max_workers=IL_MAX_WORKERS) as pool:
-        futures = {pool.submit(fetcher.fetch_bill, f): f for f in bill_files}
-        done = 0
-        for fut in as_completed(futures):
-            try:
-                bill = fut.result()
-                if bill:
-                    bills.append(bill)
-                else:
-                    errors += 1
-            except Exception as e:
-                print(f"[il_build] Error processing {futures[fut]}: {e}", flush=True)
-                errors += 1
-
-            done += 1
-            if done % 100 == 0 or done == len(bill_files):
-                print(f"[il_build] Bills fetched: {done}/{len(bill_files)} (errors: {errors})", flush=True)
-
-    print(f"[il_build] Successfully parsed {len(bills)} new bills", flush=True)
-
-    # Step 4b: In incremental mode, merge with existing bills from database
-    if incremental:
-        existing_bills = il_db.get_all_bills_for_session(ga_session)
-        print(f"[il_build] Merging with {len(existing_bills)} existing bills from database", flush=True)
-        # Existing bills go first, new bills override by bill_id.
-        # Updated pending bills also override (they have fresh data from server).
-        merged_by_id: Dict[str, Dict[str, Any]] = {}
-        for bill in existing_bills:
-            bill_id = bill.get("bill_id")
-            if not bill_id:
-                continue
-            merged_by_id[bill_id] = bill
-        for bill in bills:
-            bill_id = bill.get("bill_id")
-            if not bill_id:
-                continue
-            merged_by_id[bill_id] = bill
-        # Include updated pending bills (bills that were re-fetched due to status change)
-        for bill in updated_pending_bills:
-            bill_id = bill.get("bill_id")
-            if not bill_id:
-                continue
-            merged_by_id[bill_id] = bill
-        all_bills = list(merged_by_id.values())
-        removed_duplicates = (len(existing_bills) + len(bills) + len(updated_pending_bills)) - len(all_bills)
-        if removed_duplicates > 0:
-            print(f"[il_build] Deduped {removed_duplicates} overlapping bills during merge", flush=True)
-    else:
-        all_bills = bills
-
-    # Step 5: Match sponsors and aggregate
-    by_member: Dict[str, Dict[str, Any]] = {}
-    laws: List[Dict[str, Any]] = []
-    unmatched_count = 0
-
-    for bill in all_bills:
-        primary_name = bill.get("primary_sponsor_name") or bill.get("sponsor_name_raw")
-        if not primary_name:
-            unmatched_count += 1
-            continue
-
-        # Determine chamber from bill type
-        bill_type = bill.get("bill_type", "").lower()
-        chamber = "house" if bill_type in ("hb", "hr", "hjr", "hjrca") else "senate"
-
-        # Match primary sponsor to member
-        member = matcher.match(primary_name, chamber)
-        if not member:
-            unmatched_count += 1
-            continue
-
-        member_id = member["member_id"]
-
-        # Initialize or update member record
-        if member_id not in by_member:
-            by_member[member_id] = {
-                "memberId": member_id,
-                "sponsorName": member["name"],
-                "party": member["party"],
-                "chamber": member["chamber"],
-                "district": member["district"],
-                "sponsored_total": 0,
-                "primary_sponsor_total": 0,
-                "chief_co_sponsor_total": 0,
-                "co_sponsor_total": 0,
-                "enacted_total": 0,
-                "public_act_numbers": [],
-            }
-
-        by_member[member_id]["sponsored_total"] += 1
-        by_member[member_id]["primary_sponsor_total"] += 1
-
-        # Track sponsor for bill
-        bill["sponsor_member_id"] = member_id
-        bill["primary_sponsor_name"] = primary_name
-
-        # Count chief co-sponsors and co-sponsors
-        chief_co = _coerce_json_list(bill.get("chief_co_sponsors"))
-        bill["chief_co_sponsors"] = chief_co
-        for name in chief_co:
-            chamber_hint = _infer_chamber_from_name(name) or chamber
-            sponsor_member = matcher.match(name, chamber_hint)
-            if not sponsor_member:
-                unmatched_count += 1
-                continue
-            sponsor_id = sponsor_member["member_id"]
-            if sponsor_id not in by_member:
-                by_member[sponsor_id] = {
-                    "memberId": sponsor_id,
-                    "sponsorName": sponsor_member["name"],
-                    "party": sponsor_member["party"],
-                    "chamber": sponsor_member["chamber"],
-                    "district": sponsor_member["district"],
-                    "sponsored_total": 0,
-                    "primary_sponsor_total": 0,
-                    "chief_co_sponsor_total": 0,
-                    "co_sponsor_total": 0,
-                    "enacted_total": 0,
-                    "public_act_numbers": [],
-                }
-            by_member[sponsor_id]["chief_co_sponsor_total"] += 1
-
-        co_sponsors = _coerce_json_list(bill.get("co_sponsors"))
-        bill["co_sponsors"] = co_sponsors
-        for name in co_sponsors:
-            chamber_hint = _infer_chamber_from_name(name) or chamber
-            sponsor_member = matcher.match(name, chamber_hint)
-            if not sponsor_member:
-                unmatched_count += 1
-                continue
-            sponsor_id = sponsor_member["member_id"]
-            if sponsor_id not in by_member:
-                by_member[sponsor_id] = {
-                    "memberId": sponsor_id,
-                    "sponsorName": sponsor_member["name"],
-                    "party": sponsor_member["party"],
-                    "chamber": sponsor_member["chamber"],
-                    "district": sponsor_member["district"],
-                    "sponsored_total": 0,
-                    "primary_sponsor_total": 0,
-                    "chief_co_sponsor_total": 0,
-                    "co_sponsor_total": 0,
-                    "enacted_total": 0,
-                    "public_act_numbers": [],
-                }
-            by_member[sponsor_id]["co_sponsor_total"] += 1
-
-        # Check if enacted
-        if bill.get("public_act_number"):
-            by_member[member_id]["enacted_total"] += 1
-            by_member[member_id]["public_act_numbers"].append(bill["public_act_number"])
-            laws.append({
-                "public_act_number": bill["public_act_number"],
-                "bill_id": bill["bill_id"],
-                "sponsor_member_id": member_id,
-            })
-
-    # Add unmatched from matcher
-    unmatched_count += len(matcher.unmatched)
-
-    # Step 5b: Calculate velocity and bipartisan score for each member
-    _calculate_advanced_metrics(by_member, all_bills, all_members, matcher)
-
-    # Step 6: Build response
-    rows = sorted(by_member.values(), key=lambda r: (-r["sponsored_total"], r["sponsorName"] or ""))
-
-    # Get session years
-    years = SESSION_YEARS.get(ga_session, f"{ga_session}")
-
-    # Deduplicate bills for accurate count (in case of overlap)
-    unique_bill_ids = set(b.get("bill_id") for b in all_bills if b.get("bill_id"))
-    total_bills = len(unique_bill_ids)
-
-    stats = {
-        "ga_session": ga_session,
-        "years": years,
-        "generated_at": int(time.time()),
-        "rows": rows,
-        "summary": {
-            "total_legislators": len(rows),
-            "total_bills": total_bills,
-            "total_laws": len(laws),
-        },
-        "unmatched_sponsors": unmatched_count,
-        "note": f"Data from Illinois General Assembly FTP XML files for the {ga_session}th GA ({years}).",
-    }
-
-    new_bills_count = len(bills)
-    print(
-        f"[il_build] Final: {len(rows)} legislators, {total_bills} total bills ({new_bills_count} new), {len(laws)} laws, "
-        f"{unmatched_count} unmatched sponsors",
-        flush=True
+    # 3. Roster: current members plus former members
+    overrides = _load_roster_overrides(ga_session)
+    aliases = {normalize_name(k): v for k, v in (overrides.get("aliases") or {}).items()}
+    stored_roster = il_db.get_il_legislators_by_session(ga_session)
+    roster = _build_roster(
+        ga_session, house_members + senate_members, overrides.get("former_members") or [], stored_roster, aliases
     )
+    matcher = ILNameMatcher(roster)
 
-    # Step 7: Save to database (only save new bills, not re-save existing)
-    try:
-        il_db.save_il_legislators_batch(ga_session, all_members)
-        if bills:  # Only save if there are new bills
-            il_db.save_il_bills_batch(ga_session, bills)
-        il_db.save_il_laws_batch(ga_session, laws)
-        il_db.save_il_stats_cache(ga_session, stats)
-        print(f"[il_db] Persisted data for IL session {ga_session}", flush=True)
-    except Exception as e:
-        print(f"[il_db] Warning: Failed to persist to database: {e}", flush=True)
+    # 4. Files to fetch: changed or not stored, sorted, capped
+    if not incremental:
+        il_db.clear_il_source_modified(ga_session)
+    stored_stamps = {b["bill_id"]: b.get("source_modified") for b in il_db.get_all_bills_for_session(ga_session)}
+    stale = sorted(f for f, stamp in listing.items() if stored_stamps.get(_bill_id_for_file(f, ga_session)) != stamp)
+    print(f"[il_build] {len(listing)} bill files listed, {len(stale)} new or changed", flush=True)
+    if IL_MAX_FETCH_PER_RUN > 0:
+        stale = stale[:IL_MAX_FETCH_PER_RUN]
 
+    # 5. Fetch, parse, map aliases, store
+    stored_count = _fetch_and_store_bills(ga_session, fetcher, stale, listing, aliases, matcher)
+
+    # 6. Resolve the primary sponsor of every stored bill
+    bills = il_db.get_all_bills_for_session(ga_session)
+    sponsor_updates = []
+    for bill in bills:
+        member_id = _resolve_sponsor_id(bill, matcher)
+        if member_id != bill.get("sponsor_member_id"):
+            sponsor_updates.append((member_id, bill["bill_id"]))
+            bill["sponsor_member_id"] = member_id
+
+    # 7. Stats from stored bills and the roster
+    stats, laws = compute_il_stats(ga_session, bills, roster, matcher, len(house_members) + len(senate_members))
+
+    # 8. Persist only what changed
+    stored_stats = il_db.load_il_stats_cache(ga_session)
+    if (
+        stored_count == 0
+        and not sponsor_updates
+        and _roster_signature(roster) == _roster_signature(stored_roster)
+        and stored_stats is not None
+        and _without_generated_at(stored_stats) == _without_generated_at(stats)
+        and os.path.exists(il_cache_path(ga_session))
+    ):
+        print(f"[il_build] Nothing changed for IL session {ga_session}; nothing written", flush=True)
+        return stored_stats
+
+    if sponsor_updates:
+        il_db.update_il_bill_sponsors(sponsor_updates)
+    il_db.replace_il_legislators(ga_session, roster)
+    il_db.save_il_laws_batch(ga_session, laws)
+    save_il_cache(ga_session, stats)
+    print(
+        f"[il_build] Final: {len(roster)} legislators ({len(roster) - len(house_members) - len(senate_members)} former), "
+        f"{len(bills)} bills ({stored_count} fetched), {len(laws)} laws, {stats['unmatched_sponsors']} unmatched sponsor names",
+        flush=True,
+    )
     return stats
 
 
@@ -1556,7 +1336,6 @@ def do_il_background_refresh(ga_session: int, incremental: bool = True):
     _il_refresh_status[ga_session] = {"status": "running", "started_at": int(time.time()), "incremental": incremental}
     try:
         stats = build_il_stats(ga_session, incremental=incremental)
-        save_il_cache(ga_session, stats)
         _il_refresh_status[ga_session] = {
             "status": "completed",
             "completed_at": int(time.time()),

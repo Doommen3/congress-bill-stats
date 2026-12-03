@@ -152,37 +152,66 @@ def save_il_legislator(member_id: str, ga_session: int, chamber: str, district: 
         conn.commit()
 
 
+def _insert_legislators(cursor: sqlite3.Cursor, ga_session: int, legislators: List[Dict[str, Any]]) -> int:
+    now = int(time.time())
+    data = []
+    for leg in legislators:
+        member_id = leg.get("member_id")
+        if not member_id:
+            continue
+        data.append((
+            member_id,
+            ga_session,
+            leg.get("chamber", ""),
+            leg.get("district", 0),
+            leg.get("name", ""),
+            leg.get("first_name"),
+            leg.get("last_name"),
+            leg.get("party"),
+            leg.get("title"),
+            1 if leg.get("is_former") else 0,
+            now
+        ))
+
+    cursor.executemany("""
+        INSERT OR REPLACE INTO il_legislators
+        (member_id, ga_session, chamber, district, name, first_name, last_name, party, title, is_former, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, data)
+    return len(data)
+
+
 def save_il_legislators_batch(ga_session: int, legislators: List[Dict[str, Any]]):
     """Save multiple Illinois legislators in a single transaction."""
     with get_db_connection() as conn:
-        cursor = conn.cursor()
-        now = int(time.time())
-        data = []
-        for leg in legislators:
-            member_id = leg.get("member_id")
-            if not member_id:
-                continue
-            data.append((
-                member_id,
-                ga_session,
-                leg.get("chamber", ""),
-                leg.get("district", 0),
-                leg.get("name", ""),
-                leg.get("first_name"),
-                leg.get("last_name"),
-                leg.get("party"),
-                leg.get("title"),
-                1 if leg.get("is_former") else 0,
-                now
-            ))
-
-        cursor.executemany("""
-            INSERT OR REPLACE INTO il_legislators
-            (member_id, ga_session, chamber, district, name, first_name, last_name, party, title, is_former, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, data)
+        count = _insert_legislators(conn.cursor(), ga_session, legislators)
         conn.commit()
-        print(f"[il_db] Saved {len(data)} IL legislators for session {ga_session}", flush=True)
+        print(f"[il_db] Saved {count} IL legislators for session {ga_session}", flush=True)
+
+
+def replace_il_legislators(ga_session: int, legislators: List[Dict[str, Any]]):
+    """Make the session's stored roster exactly `legislators`, in one transaction."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM il_legislators WHERE ga_session = ?", (ga_session,))
+        count = _insert_legislators(cursor, ga_session, legislators)
+        conn.commit()
+        print(f"[il_db] Stored roster of {count} IL legislators for session {ga_session}", flush=True)
+
+
+def update_il_bill_sponsors(updates: List[tuple]):
+    """Set sponsor_member_id for bills: updates is [(sponsor_member_id or None, bill_id), ...]."""
+    with get_db_connection() as conn:
+        conn.executemany("UPDATE il_bills SET sponsor_member_id = ? WHERE bill_id = ?", updates)
+        conn.commit()
+        print(f"[il_db] Updated sponsor of {len(updates)} IL bills", flush=True)
+
+
+def clear_il_source_modified(ga_session: int):
+    """Mark every stored bill of the session stale, so the next refresh re-fetches it."""
+    with get_db_connection() as conn:
+        conn.execute("UPDATE il_bills SET source_modified = NULL WHERE ga_session = ?", (ga_session,))
+        conn.commit()
 
 
 def save_il_bill(ga_session: int, bill_type: str, bill_number: int,
@@ -458,28 +487,6 @@ def get_il_legislators_by_session(ga_session: int) -> List[Dict[str, Any]]:
         return [dict(row) for row in cursor.fetchall()]
 
 
-def get_existing_bill_filenames(ga_session: int) -> set:
-    """
-    Get set of bill XML filenames that are already in the database.
-    Returns filenames in format like '10400HB0001.xml'.
-    """
-    with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute("""
-            SELECT bill_type, bill_number FROM il_bills WHERE ga_session = ?
-        """, (ga_session,))
-
-        filenames = set()
-        for row in cursor.fetchall():
-            bill_type = row["bill_type"].upper()
-            bill_number = row["bill_number"]
-            # Reconstruct filename: 10400HB0001.xml
-            filename = f"{ga_session}00{bill_type}{bill_number:04d}.xml"
-            filenames.add(filename)
-
-        return filenames
-
-
 def get_all_bills_for_session(ga_session: int) -> List[Dict[str, Any]]:
     """Get all bills for a session from database."""
     with get_db_connection() as conn:
@@ -488,63 +495,6 @@ def get_all_bills_for_session(ga_session: int) -> List[Dict[str, Any]]:
             SELECT * FROM il_bills WHERE ga_session = ?
         """, (ga_session,))
         return [dict(row) for row in cursor.fetchall()]
-
-
-def get_pending_bills_for_update(ga_session: int) -> List[Dict[str, Any]]:
-    """
-    Get bills that may need status updates (no public_act_number yet).
-    Returns bills with their latest_action_date for comparison with server data.
-    """
-    with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute("""
-            SELECT bill_id, bill_type, bill_number, latest_action_date
-            FROM il_bills
-            WHERE ga_session = ? AND (public_act_number IS NULL OR public_act_number = '')
-        """, (ga_session,))
-        return [dict(row) for row in cursor.fetchall()]
-
-
-def update_il_bill(bill_id: str, data: Dict[str, Any]) -> None:
-    """
-    Update an existing bill record with new data.
-    Used when re-fetching a bill that may have become a public act.
-    """
-    with get_db_connection() as conn:
-        cursor = conn.cursor()
-
-        # Build dynamic update query based on provided fields
-        update_fields = []
-        values = []
-
-        allowed_fields = [
-            "public_act_number", "latest_action_date", "latest_action_text",
-            "sponsor_member_id", "primary_sponsor_name", "chief_co_sponsors",
-            "co_sponsors", "title", "synopsis", "filing_date", "enactment_date"
-        ]
-
-        for field in allowed_fields:
-            if field in data:
-                update_fields.append(f"{field} = ?")
-                value = data[field]
-                # JSON-encode lists
-                if isinstance(value, list):
-                    value = json.dumps(value)
-                values.append(value)
-
-        if not update_fields:
-            return
-
-        # Add updated_at timestamp
-        update_fields.append("updated_at = ?")
-        values.append(int(time.time()))
-
-        # Add bill_id for WHERE clause
-        values.append(bill_id)
-
-        query = f"UPDATE il_bills SET {', '.join(update_fields)} WHERE bill_id = ?"
-        cursor.execute(query, values)
-        conn.commit()
 
 
 def get_il_timeline_data(ga_session: int) -> Dict[str, Any]:
