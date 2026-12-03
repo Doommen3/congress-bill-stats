@@ -1532,4 +1532,5 @@ def get_available_sessions() -> List[Dict[str, Any]]:
         {"session": 101, "years": "2019-2020", "current": False},
         {"session": 100, "years": "2017-2018", "current": False},
         {"session": 99, "years": "2015-2016", "current": False},
+        {"session": 98, "years": "2013-2014", "current": False},
     ]

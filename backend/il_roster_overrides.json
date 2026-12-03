@@ -131,5 +131,21 @@
       {"name": "Monique D. Davis", "chamber": "house", "district": 27, "party": "D"},
       {"name": "Matt Murphy", "chamber": "senate", "district": 27, "party": "R"}
     ]
+  },
+  "98": {
+    "aliases": {},
+    "former_members": [
+      {"name": "Charles E. Jefferson", "chamber": "house", "district": 67, "party": "D"},
+      {"name": "Deborah Mell", "chamber": "house", "district": 40, "party": "D"},
+      {"name": "Jim Sacia", "chamber": "house", "district": 89, "party": "R"},
+      {"name": "JoAnn D. Osmond", "chamber": "house", "district": 61, "party": "R"},
+      {"name": "Keith Farnham", "chamber": "house", "district": 43, "party": "D"},
+      {"name": "Mike Bost", "chamber": "house", "district": 115, "party": "R"},
+      {"name": "Pam Roth", "chamber": "house", "district": 75, "party": "R"},
+      {"name": "Renée Kosel", "chamber": "house", "district": 37, "party": "R"},
+      {"name": "Timothy L. Schmitz", "chamber": "house", "district": 65, "party": "R"},
+      {"name": "Kirk W. Dillard", "chamber": "senate", "district": 24, "party": "R"},
+      {"name": "Michael W. Frerichs", "chamber": "senate", "district": 52, "party": "D"}
+    ]
   }
 }

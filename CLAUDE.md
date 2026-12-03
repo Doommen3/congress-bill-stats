@@ -48,7 +48,7 @@ One FastAPI app (`backend/main.py`) serves the static page and the JSON API. Beh
 
 - The Illinois tables live in the database file committed with the code, `backend/congress_stats.db`, addressed by `IL_DATABASE_PATH`. Nothing reads `DATABASE_PATH` any more, but a host may still set it; the Illinois tables must not follow it (decision D-022).
 - Deploying Illinois data means committing that database and `cache/illinois/` to `main`; the host redeploys from `main`. `.github/workflows/refresh-illinois.yml` does this nightly for session 104 (schedule or manual start only; a push triggers no workflow). Pull before rebuilding locally, because the nightly job commits to the same files.
-- Sessions 103, 102, 101, 100 and 99 are finished and static. Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
+- Sessions 103 down to 98 are finished and static. The 98th is the earliest ILGA publishes member files for (D-072). Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
 - `/api/il-stats?refresh=true` starts an Illinois rebuild only for an address in `ADMIN_IP_ALLOWLIST`; anyone else gets the cached file (D-060).
 
 ## ILGA request rules
@@ -69,7 +69,7 @@ These are standing decisions (D-024, D-033, D-037, D-065, D-066, D-077 in `docs/
 - Sponsors and their roles come from ILGA's own sponsor line in each bill file, not from replaying the action log (D-005). `reconcile_il_sponsors.py` is the independent check: check 1 must show zero disagreements; check 2 (the action-log replay) is expected to differ on a small share of bills.
 - `backend/il_roster_overrides.json` holds, per session, name aliases and members who left mid-session. Aliases are applied when a bill is stored, so after editing them run a `--full` refresh.
 - ILGA's member file is the roster at session end. A sponsor who left earlier matches nobody unless seeded as a former member; a member who served in both chambers gets one row per chamber.
-- A Public Act is detected from three wordings: "Public Act . . . NNN-NNNN", "Governor Item/Reduction Veto PA NNN-NNNN" (D-029) and the 99th's "Governor Item Veto PA NN-NNNN" (D-091). The 99th's bill files write act numbers with two digits (99-0007) and they are stored that way; its file names use three (`09900HB0001.xml`).
+- A Public Act is detected from three wordings: "Public Act . . . NNN-NNNN", "Governor Item/Reduction Veto PA NNN-NNNN" (D-029) and the 98th's and 99th's "Governor Item Veto PA NN-NNNN" (D-091). The 98th's and 99th's bill files write act numbers with two digits (99-0007) and they are stored that way; their file names use three (`09900HB0001.xml`).
 - Collective entries such as "All Senators" are not people and are not stored.
 
 ## GovInfo request rules

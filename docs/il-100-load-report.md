@@ -43,7 +43,7 @@ The first seven rows are `backend/scripts/check_il_session.py 100 --public-acts`
 | Check | Outcome |
 |---|---|
 | Files on disk against ILGA's listing | 9,649 listed, 9,649 files held, 9,649 timestamps saved; 0 failed |
-| Stored bills against the listing | 6,000 HB and 3,649 SB, equal to the listing. No special-session HB or SB |
+| Stored bills against the listing | 6,000 HB and 3,649 SB, equal to the listing. No special-session HB or SB: ILGA's listing, read again 2026-12-03 06:55 UTC, has 82 special-session files, all resolutions. As first run, the check could not fail on this point (D-096; see `docs/il-98-load-report.md`) |
 | Stored Public Acts against ILGA's list | ILGA lists 100-0001 to 100-1190 without a gap, and the stored set is the same 1,190. Three more files are listed and are not acts (below) |
 | Totals | Sponsored totals sum to 9,649; enacted totals sum to 1,190; no bill or act without a sponsor |
 | Every sponsor name against the member it was matched to | 189 names in a counted role. One was matched to a different person and is fixed (below); after the fix, none |

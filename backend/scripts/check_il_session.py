@@ -75,8 +75,17 @@ def main() -> int:
     check("files held, timestamps, stored bills", len(held) == len(stamps) == sum(stored.values()) and held == set(stamps),
           f"{len(held)} files, {len(stamps)} timestamps, {sum(stored.values())} bills")
     check("House and Senate bills", dict(kinds) == stored, f"listing {dict(kinds)}, stored {stored}")
-    special = sorted(name for name in held if not re.match(rf"{tag}00", name))
-    check("no special-session bill files", not special, f"{special[:3] or 'none'}")
+    # A special session's files are numbered 01, 02, ... where the regular session has 00, and bill_id
+    # cannot hold their HB or SB. The held files are regular-session ones by construction, so this reads
+    # ILGA's folder listing as kept by hand in data/ilga/<session>/listing.html.
+    kept_listing = os.path.join(raw, "listing.html")
+    if os.path.exists(kept_listing):
+        with open(kept_listing, encoding="utf-8") as f:
+            listed_names = re.findall(r'<A HREF="[^"]*">([^<]+\.xml)</A>', f.read(), re.IGNORECASE)
+        special = sorted(x for x in listed_names if re.match(rf"{tag}(?!00)\d\d(HB|SB)\d+\.xml$", x, re.IGNORECASE))
+        check("no special-session HB or SB in ILGA's listing", not special, f"{len(listed_names)} files listed; {special[:3] or 'none'}")
+    else:
+        print("     special-session HB or SB: NOT CHECKED, no kept listing (listing.html)")
 
     # Totals
     with open(il.il_cache_path(n), encoding="utf-8") as f:
