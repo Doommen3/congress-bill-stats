@@ -530,6 +530,32 @@ class TestRefresh:
         assert len(ilga.bill_fetches()) == 12            # every listed file was tried
         assert stats["summary"]["total_bills"] == 4      # HB 1, HB 2, HB 7 and SB 1
 
+    def test_two_digit_session_files_and_acts(self, ilga, monkeypatch):
+        """The 99th's files are named 09900HB0001.xml, and they write its acts with two digits: 99-0001."""
+        ilga.bills.clear()
+        ilga.put("09900HB0001.xml", HB1.replace(b"104-0001", b"99-0001"), "8/1/2015 11:21 PM")
+        ilga.put("09900HB0002.xml", bill_xml("Rep. Bob Brown", [   # HB 4166 of the 99th: an act with an item veto
+            ("2/7/2015", "House", "Filed with the Clerk by Rep. Bob Brown"),
+            ("6/30/2015", "House", "Governor Item Veto PA 99-0007"),
+            ("7/16/2015", "House", "Item Veto Stands 99-0007"),
+        ]), "7/16/2015 11:21 PM")
+        ilga.put("09900SB0001.xml", SB1, "1/20/2015 11:21 PM")
+        members = {"99HouseMembers.xml": "104HouseMembers.xml", "99SenateMembers.xml": "104SenateMembers.xml"}
+
+        def get(url, *args, **kwargs):
+            head, tail = url.rstrip("/").rsplit("/", 1)
+            return ilga.get(f"{head}/{members.get(tail, tail)}", *args, **kwargs)
+
+        monkeypatch.setattr(il, "il_http_get", get)
+        stats = il.build_il_stats(99)
+
+        assert (stats["summary"]["total_bills"], stats["summary"]["total_laws"]) == (3, 2)
+        assert db_bill("99-hb-1")["public_act_number"] == "99-0001"  # kept as the bill file writes it
+        assert db_bill("99-hb-2")["public_act_number"] == "99-0007"
+        assert db_bill("99-sb-1")["ga_session"] == 99
+        assert stats["years"] == "2015-2016"
+
+
 
 # =======================
 # Raw files: kept, and never requested twice

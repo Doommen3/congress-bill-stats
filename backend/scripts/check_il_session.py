@@ -60,6 +60,7 @@ def main() -> int:
     parser.add_argument("--public-acts", action="store_true", help="send one request to ILGA for the Public Acts listing")
     args = parser.parse_args()
     n = args.session
+    tag = f"{n:03d}"  # ILGA writes the 99th as 099 in file names and Public Act numbers
     raw = os.path.join(il.IL_RAW_DIR, str(n))
     con = sqlite3.connect(il_db.DB_PATH)
     con.row_factory = sqlite3.Row
@@ -74,7 +75,7 @@ def main() -> int:
     check("files held, timestamps, stored bills", len(held) == len(stamps) == sum(stored.values()) and held == set(stamps),
           f"{len(held)} files, {len(stamps)} timestamps, {sum(stored.values())} bills")
     check("House and Senate bills", dict(kinds) == stored, f"listing {dict(kinds)}, stored {stored}")
-    special = sorted(name for name in held if not re.match(rf"{n}00", name))
+    special = sorted(name for name in held if not re.match(rf"{tag}00", name))
     check("no special-session bill files", not special, f"{special[:3] or 'none'}")
 
     # Totals
@@ -148,17 +149,17 @@ def main() -> int:
                 f.write(il.il_http_get(f"{il.IL_FTP_ROOT}/Public Acts/{n}/").text)
         with open(kept, encoding="utf-8") as f:
             listing = f.read()
-        listed = set(re.findall(rf'HREF="[^"]*/({n}-\d{{4}})\.html?"', listing, re.IGNORECASE))  # one file per act
-        have = {r[0] for r in con.execute("select public_act_number from il_laws where ga_session=?", (n,))}
+        listed = {int(x) for x in re.findall(rf'HREF="[^"]*/0?{n}-(\d{{4}})\.html?"', listing, re.IGNORECASE)}  # one file per act
+        stored = [r[0] for r in con.execute("select public_act_number from il_laws where ga_session=?", (n,))]
+        have = {int(x.split("-")[1]) for x in stored if int(x.split("-")[0]) == n}  # the 99th's bill files write 99-0001, its folder 099-0001
         # Acts are numbered from 0001 without a gap. ILGA's 100th folder also holds three files named
         # after a bill number (100-2571 is HB 2571, which is Public Act 100-0668); those are not acts.
-        numbers = sorted(int(x.split("-")[1]) for x in listed)
         run = 0
-        while run < len(numbers) and numbers[run] == run + 1:
+        while run + 1 in listed:
             run += 1
-        acts = {f"{n}-{k:04d}" for k in range(1, run + 1)}
-        check("Public Acts against ILGA's list", have == acts and bool(acts),
-              f"{run} listed in an unbroken run from {n}-0001, {len(have)} stored, missing {sorted(acts - have)[:8]}, "
+        acts = set(range(1, run + 1))
+        check("Public Acts against ILGA's list", have == acts and len(have) == len(stored) and bool(acts),
+              f"{run} listed in an unbroken run from {n}-0001, {len(stored)} stored, missing {sorted(acts - have)[:8]}, "
               f"extra {sorted(have - acts)[:8]}; listed outside the run (read them): {sorted(listed - acts) or 'none'}")
 
     print("FAILED: " + "; ".join(failed) if failed else "all checks passed")

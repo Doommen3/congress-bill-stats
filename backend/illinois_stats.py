@@ -61,12 +61,14 @@ SESSION_YEARS = {
     102: "2021-2022",
     101: "2019-2020",
     100: "2017-2018",
+    99: "2015-2016",
 }
 
 # Public Act detection regex - matches "Public Act . . . . . . . . . 103-0324", and
-# "Governor Item/Reduction Veto PA 103-0006" (an act signed with appropriation items reduced)
+# "Governor Item/Reduction Veto PA 103-0006" (an act signed with appropriation items reduced).
+# The 99th's files write two digits ("99-0324") and one act as "Governor Item Veto PA 99-0007".
 PUBLIC_ACT_PATTERN = re.compile(
-    r'(?:Public\s+Act\s*[.\s]*|Item/Reduction\s+Veto\s+PA\s+)(\d{3}-\d{4})', re.IGNORECASE
+    r'(?:Public\s+Act\s*[.\s]*|Item(?:/Reduction)?\s+Veto\s+PA\s+)(\d{2,3}-\d{4})', re.IGNORECASE
 )
 
 # Sponsor action patterns, used only when a bill file has no <sponsors> summary line
@@ -1528,4 +1530,5 @@ def get_available_sessions() -> List[Dict[str, Any]]:
         {"session": 102, "years": "2021-2022", "current": False},
         {"session": 101, "years": "2019-2020", "current": False},
         {"session": 100, "years": "2017-2018", "current": False},
+        {"session": 99, "years": "2015-2016", "current": False},
     ]

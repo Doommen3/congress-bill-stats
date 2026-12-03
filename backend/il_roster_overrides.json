@@ -111,5 +111,25 @@
       {"name": "Tim Bivins", "chamber": "senate", "district": 45, "party": "R"},
       {"name": "Daniel J. Burke", "chamber": "house", "district": 1, "party": "D"}
     ]
+  },
+  "99": {
+    "aliases": {},
+    "former_members": [
+      {"name": "Ed Sullivan", "chamber": "house", "district": 51, "party": "R"},
+      {"name": "Esther Golar", "chamber": "house", "district": 6, "party": "D"},
+      {"name": "Frank J. Mautino", "chamber": "house", "district": 76, "party": "D"},
+      {"name": "John Bradley", "chamber": "house", "district": 117, "party": "D"},
+      {"name": "John D. Anthony", "chamber": "house", "district": 75, "party": "R"},
+      {"name": "Pamela Reaves-Harris", "chamber": "house", "district": 10, "party": "D"},
+      {"name": "Raymond Poe", "chamber": "house", "district": 99, "party": "R"},
+      {"name": "Rich Brauer", "chamber": "house", "district": 87, "party": "R"},
+      {"name": "Ron Sandack", "chamber": "house", "district": 81, "party": "R"},
+      {"name": "Dan Duffy", "chamber": "senate", "district": 26, "party": "R"},
+      {"name": "Dan Kotowski", "chamber": "senate", "district": 28, "party": "D"},
+      {"name": "Darin M. LaHood", "chamber": "senate", "district": 37, "party": "R"},
+      {"name": "William Delgado", "chamber": "senate", "district": 2, "party": "D"},
+      {"name": "Monique D. Davis", "chamber": "house", "district": 27, "party": "D"},
+      {"name": "Matt Murphy", "chamber": "senate", "district": 27, "party": "R"}
+    ]
   }
 }

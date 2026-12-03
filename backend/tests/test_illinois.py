@@ -489,8 +489,8 @@ class TestSessionHelpers:
         assert len(sessions) >= 2
         assert sessions[0]["session"] == 104
         assert sessions[0]["current"] is True
-        assert [s["session"] for s in sessions] == [104, 103, 102, 101, 100]
-        assert [s["current"] for s in sessions] == [True, False, False, False, False]
+        assert [s["session"] for s in sessions] == [104, 103, 102, 101, 100, 99]
+        assert [s["current"] for s in sessions] == [True, False, False, False, False, False]
 
 
 class TestILDatabase:
