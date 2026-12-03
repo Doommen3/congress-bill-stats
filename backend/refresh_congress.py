@@ -47,6 +47,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.offline and args.congress is None:
         parser.error("--offline needs --congress")
+    if args.newest is not None and args.newest < 1:
+        parser.error("--newest needs a number of 1 or more")
 
     if args.congress is not None:
         try:

@@ -40,3 +40,6 @@ data/ilga/
 
 # GovInfo BILLSTATUS zips and listings kept locally so a rebuild needs no further request; not pushed (D-044)
 data/govinfo/
+
+# A stats file half written when a refresh was killed; the nightly job must not commit it
+cache/congress/*.tmp

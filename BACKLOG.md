@@ -198,7 +198,7 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Status: Needs decision
 - Tier: 1
 - Priority: 12
-- Why: found while retiring the old Congress build on 2026-12-03, not from a to-do file. `/api/il-stats?refresh=true` starts an Illinois rebuild, and the requests to ILGA that go with it, for any address in `ADMIN_IP_ALLOWLIST`. The address is taken from the first value of the `X-Forwarded-For` header (`_get_client_ip` in `backend/main.py`), which the visitor's own request can set. The weakness was there before the Congress work and was not changed by it.
+- Why: found while retiring the old Congress build on 2026-12-03, not from a to-do file. `/api/il-stats?refresh=true` starts an Illinois rebuild, and the requests to ILGA that go with it, for any address in `ADMIN_IP_ALLOWLIST`. The address is taken from the first value of the `X-Forwarded-For` header (`_get_client_ip` in `backend/main.py`), which the visitor's own request can set. The weakness was there before the Congress work and was not changed by it. The rebuild is also a plain GET, so any page open in an allowed admin's browser can start one (security review, 2026-12-03).
 - Acceptance:
   - A request that sets `X-Forwarded-For` to an allowed address from outside starts no rebuild (a test)
   - The nightly job and `refresh_illinois.py` still refresh Illinois

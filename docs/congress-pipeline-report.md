@@ -1,7 +1,7 @@
 # Congress pipeline: report
 
 Date: 2026-12-03 UTC (the evening of 2026-12-02 in Chicago). Branch `feat/congress-bulk-pipeline`, **not pushed**: the work waits at checkpoint B for Devin's approval.
-Request: backlog B-08 to B-11 (`todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226`). Plan and state: `.claude/plans/congress-pipeline.md`. Decisions: D-039 to D-061 in `docs/decisions.md`.
+Request: backlog B-08 to B-11 (`todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226`). Plan and state: `.claude/plans/congress-pipeline.md`. Decisions: D-039 to D-063 in `docs/decisions.md`.
 
 ## Three diffs worth reading yourself
 
@@ -88,13 +88,14 @@ Every command below was re-run by the main session, not taken from the agent tha
 
 | Check | Result | When (UTC, 2026-12-03) |
 |---|---|---|
-| Whole test suite | 190 passed, 2 skipped | 03:54 |
+| Whole test suite | 200 passed, 2 skipped | 04:09 |
 | `reconcile_congress.py`, check 1 (parser against a second reader) | 0 disagreements in 146,231 files, twelve Congresses | 03:32 to 03:36 |
 | check 2 (two pieces of evidence per law) | 0 problems | same |
 | checks 3a and 3b (zips equal the listing; stats file equals the second reader's tally) | agree in all twelve | same |
 | check 3c (Congress.gov counts, with the key) | public and private law counts equal in all twelve; Senate bills and both kinds of joint resolution equal; House bills differ by the 60 reserved numbers (D-059) | same |
 | `sum(sponsored) + no sponsor = total bills` and `sum(enacted) + laws with no sponsor = total laws`, read from the committed files | hold in all twelve | 03:58 |
-| The nightly command against the real GovInfo: `refresh_congress.py --newest 2` | 9 requests, no zip downloaded, the 119th and 118th check times moved, exit 0 | 03:54 |
+| The nightly command against the real GovInfo: `refresh_congress.py --newest 2` | 9 requests, no zip downloaded, the 119th and 118th check times moved, exit 0. Run at commit `e191fd96`, before the two barriers of D-062 were added; a quiet night reaches neither of them | 03:54 |
+| All twelve Congresses rebuilt offline with the final code, into a scratch folder | rows, summary and verification record identical to the committed files; the new `no_markup` check true in all twelve; none of the 48 kept listings gives a zip link outside GovInfo's bulk-data folder | 04:09 |
 | App run locally | `/api/congresses` lists twelve; the 119th loads; an unlisted Congress gives 404; every Illinois route still answers with data; the stale warning shows when the file is five days old | during steps 4 and 6 |
 
 Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88 for the 108th to 118th, 3 folder listings and 9 for the nightly command, each through the paced door (the listing reads made while planning are not in this count); Congress.gov's API for check 3c and for the 60 reserved numbers; GitHub's API to read the repository's visibility, its workflow runs and two action tags.
@@ -104,6 +105,32 @@ Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88
 - **The workflow on GitHub.** `actionlint` is not installed. The file parses as YAML, its command line is the one tested, and the tags `actions/checkout@v7` and `actions/setup-python@v7` exist (read from GitHub's API). It has not run. Nor has `refresh-illinois.yml`, which it copies: that workflow was committed on 2026-12-03 00:14 UTC, GitHub shows no run of it yet, and its first scheduled run is due at 09:17 UTC the same day.
 - **The live site after deploy** (plan step 8, acceptance 5 and 6).
 - **The page's stale warning** has no automated test; it was seen once in headless Chrome.
+
+## Reviews before the push
+
+Two read-only reviews of the whole branch on 2026-12-03, each by an agent that had written none of the code. Neither found anything blocking.
+
+**Security review** (the workflow, the fetch and parse code, the routes, the page).
+
+- Found sound: only the schedule or someone with write access can run the workflow, and no outside input reaches a `run:` step; the token has the least scope a push needs; zips are never extracted and every file path is built from an integer and fixed names; certificate checking is on; no secret can reach a log or a commit.
+- Acted on (D-062): a build now fails when a member's id, name, party or state contains `<` or `>`; a zip is requested only from an address under `https://www.govinfo.gov/bulkdata/`; git ignores a half-written `cache/congress/*.tmp`, so the nightly job cannot commit one.
+- Recorded, not done:
+  - The two GitHub actions are referenced by tag (`@v7`), not by commit hash, as in the Illinois workflow. Pinning stops an action changing under the tag, and then someone has to move the pin. Devin's call.
+  - `pip install` runs without hash pinning in a job that holds a write token.
+  - Nothing caps the size of a downloaded zip or of a file inside it. A hostile zip would exhaust memory; the job would fail and commit nothing.
+  - Congress numbers read from GovInfo's list are not bounded. A folder named 1000 would be built and listed, and `/api/stats` would refuse it.
+  - CORS allows every origin with credentials. With no login or cookies it exposes nothing; it is older than this work.
+  - The Illinois rebuild is a plain GET gated by address, so a page open in an allowed admin's browser can start one. Added to B-14.
+
+**Review against the plan.** It re-ran the checker on the 119th offline (check 1: 0 disagreements in 17,440 files) and re-derived the identities and totals from the twelve committed files.
+
+- Acted on: the workflow header, `CLAUDE.md` and the README said "only the zips that changed", which is not true on the nightly runner (it keeps no zips, so a Congress with any change has all four downloaded); `--newest 0` is now a usage error; the 422 for a Congress number out of range has its decision row (D-063).
+- Recorded, not done:
+  - A stats file that is malformed or lacks `verified_at` makes `/api/congresses` answer 500, for every Congress (both reviews raised it). The nightly job cannot write such a file, because it writes whole files and only after the checks pass; a hand edit or a damaged merge could. Left as it is on purpose: skipping a broken file quietly would hide a missing Congress. Devin's call.
+  - A zip cut short during download is kept with its timestamp and not requested again until it is deleted. Local runs only; the nightly runner keeps nothing.
+  - The status line writes "119th" by adding "th", so it will read "121th" in January 2029.
+  - The reviewer's view on proportion: four tests in `test_api_build_retired.py` pin the absence of deleted code, two of them by searching the text of `main.py`; `test_default_pacing_is_two_seconds` and `TestLocation` pin a setting's default, not behaviour. All kept for now.
+  - Leftovers the reviewer reports as older than this branch: pins in `backend/requirements.txt` that no code imports (`python-dotenv`, `orjson`, `ujson`, `PyYAML`), a comment at `backend/illinois_database.py` line 13 that still says `DATABASE_PATH` is for the Congress data, and an empty untracked `remote-cache/` folder. Row D-004, a decision of Devin's, had its file reference repointed in an earlier commit; the decision's text is unchanged.
 
 ## Acceptance
 
@@ -118,7 +145,7 @@ Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88
 
 ## Waiting for Devin
 
-**Checkpoint B: approval to push.** Deploying means merging this branch into `main` and pushing `main`; the host redeploys from `main`. The push itself starts no workflow. The new nightly job then runs at 09:43 UTC each day on a GitHub-hosted runner. The repository is public (`gh repo view`, 2026-12-03), and GitHub does not bill standard runners on public repositories, so it costs nothing.
+**Checkpoint B: approval to push.** Deploying means merging this branch into `main` and pushing `main`; the host redeploys from `main`. The push itself starts no workflow. The new nightly job then runs at 09:43 UTC each day on a GitHub-hosted runner. The repository is public (`gh repo view`, 2026-12-03) and the job uses a standard runner (`ubuntu-latest`). GitHub's billing page says standard GitHub-hosted runners are free in public repositories and that larger runners are billed even there (https://docs.github.com/en/billing/concepts/product-billing/github-actions, read 2026-12-03). So the job costs nothing.
 
 **Host settings only Devin can change.**
 - If a scheduled job on the host runs `cron_refresh.py`, it will fail after the deploy. Remove it.
@@ -139,6 +166,8 @@ Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88
 | D-059 | Reserved House numbers count where GovInfo publishes a file |
 | D-060 | The admin-address check stays, for Illinois |
 | D-061 | The nightly job takes the two newest Congresses GovInfo lists; a Congress not yet served in full is skipped |
+| D-062 | A build fails on `<` or `>` in a member's text; a zip is requested only from GovInfo's bulk-data folder |
+| D-063 | A Congress number outside 81 to 999 gives 422, not 404 |
 
 **New backlog items.** B-16 is "Ready": the page should escape text that comes from source files. Two are "Needs decision": B-14 (a visitor can pass the admin check by setting `X-Forwarded-For`; recommended: remove the rebuild from the web route) and B-15 (the committed database still holds the old build's tables, `bills` with 3,250 rows and four empty ones). B-13, from the audit, still stands: the Bipartisan and Fastest-to-Enact tabs are empty for Congress.
 
@@ -148,14 +177,15 @@ Requests made to outside sources while building: to GovInfo, 8 for the 119th, 88
 - **GovInfo's files can be wrong.** The two-evidence rule caught one wrong law entry in the 119th. An error GovInfo makes in both places would not be caught, except by check 3c's comparison of law counts with Congress.gov, which the nightly job does not run (it has no key).
 - **A new Congress.** The 120th is skipped until GovInfo serves all four of its type folders, then built and listed without a code change. If its zip lags its listing on the first nights, the job fails on those nights; that is deliberate. The date the 119th ends (2027-01-03) is [UNVERIFIED]: it is from memory, not checked against a source. The rule does not depend on it.
 - **An `--offline` rebuild** records the time this Mac last read the listing, which can be older than the committed file's check time. The next nightly run corrects it.
-- **A Congress number outside 81 to 999** gives 422, not 404.
+- **A Congress number outside 81 to 999** gives 422, not 404 (D-063).
+- **The twelve committed files list four checks, not five.** They were built before the `no_markup` check existed (D-062). A file gains the fifth entry when it is next rebuilt; the offline rebuild above shows all twelve pass it.
 - **The raw zips** (523 MB, `data/govinfo/`) exist only on this Mac. All of them can be downloaded again.
-- **The page writes names, parties and states from the stats file into the table without escaping them** (`frontend/static/app.js` line 186 on; the code is older than this work, and the Illinois table does the same). The nightly job now carries GovInfo's text to the live page with nobody reading it first, so the page trusts GovInfo not to publish markup in a name. Backlog B-16.
+- **The page writes names, parties and states from the stats file into the table without escaping them** (`frontend/static/app.js` line 186 on; the code is older than this work, and the Illinois table does the same). The nightly job now carries GovInfo's text to the live page with nobody reading it first. Until the page escapes it (backlog B-16), the build refuses any member text that contains `<` or `>` (D-062); Illinois has no such check.
 - `.DS_Store` and `frontend/.DS_Store` are tracked by git although `.gitignore` names them; they show as modified and were left alone.
 
 ## Time
 
-The run started at 02:26:47 UTC against a budget of 6 hours. Steps 0 to 7 took about 85 minutes of working time, not counting the wait at checkpoint A.
+The run started at 02:26:47 UTC against a budget of 6 hours. Steps 0 to 7, with the two reviews and the changes that followed them, took about 100 minutes of working time, not counting the wait at checkpoint A.
 
 ## Re-running the checks
 

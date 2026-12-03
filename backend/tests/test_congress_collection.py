@@ -278,6 +278,7 @@ class FakeGovInfo:
         self.zip_stamps = {t: "01-Dec-2026 12:31" for t in COUNTED + NOT_COUNTED}
         self.left_out_of_zip = set()
         self.zipless = set()   # types whose listing names no zip
+        self.zip_links = {}    # type -> the address its listing gives for the zip, when not GovInfo's own
         self.calls = []
 
     def put(self, raw, stamp=None, name=None):
@@ -319,9 +320,11 @@ class FakeGovInfo:
             for name, raw in sorted(self.files[bill_type].items())
         ]
         if bill_type not in self.zipless:
-            entries.append(self._entry(
+            entry = self._entry(
                 bill_type, self.zip_name(bill_type), len(self.zip_bytes(bill_type)), self.zip_stamps[bill_type]
-            ))
+            )
+            entry["link"] = self.zip_links.get(bill_type, entry["link"])
+            entries.append(entry)
         return json.dumps({"files": entries}).encode("utf-8")
 
     def get(self, url, *args, **kwargs):
@@ -558,6 +561,37 @@ class TestBuild:
 
         assert fingerprint() == before
 
+    @pytest.mark.parametrize("where", ["sponsor name", "cosponsor name", "party", "state", "bioguide id"])
+    def test_markup_in_a_members_text_writes_nothing(self, govinfo, where):
+        # D-062: the page writes these fields into its table as HTML, and the nightly job carries
+        # GovInfo's text to the live site with nobody reading it first.
+        markup = "&lt;img src=x onerror=alert(1)&gt;"   # in the file as XML; read back as <img ...>
+        marked = {
+            "sponsor name": person("X000001", f"Rep. Extra, Ed {markup} [D-IL-1]", "D", "IL"),
+            "cosponsor name": person("X000001", f"Rep. Extra, Ed {markup} [D-IL-1]", "D", "IL"),
+            "party": person("X000001", "Rep. Extra, Ed [D-IL-1]", markup, "IL"),
+            "state": person("X000001", "Rep. Extra, Ed [D-IL-1]", "D", markup),
+            "bioguide id": person("X000001&lt;b&gt;", "Rep. Extra, Ed [D-IL-1]", "D", "IL"),
+        }[where]
+        if where == "cosponsor name":
+            govinfo.put(make_bill("hr", 9001, sponsor=person("J000299", "Rep. Johnson, Mike [R-LA-4]", "R", "LA"),
+                                  cosponsors=[cosponsor(marked)]))
+        else:
+            govinfo.put(make_bill("hr", 9001, sponsor=marked))
+
+        with pytest.raises(cs.CongressBuildError):
+            run_refresh(govinfo)
+
+        assert not os.path.exists(cs.congress_cache_path(119))
+
+    def test_quotes_apostrophes_and_ampersands_in_a_name_are_ordinary_text(self, govinfo):
+        # Real names carry them; only < and > are refused (D-062).
+        govinfo.put(make_bill("hr", 9001, sponsor=person("X000001", 'Rep. O\'Extra, Ed "Eddie" &amp; Co [D-IL-1]', "D", "IL")))
+
+        stats = run_refresh(govinfo)
+
+        assert row(stats, "X000001")["sponsorName"] == 'Rep. O\'Extra, Ed "Eddie" & Co [D-IL-1]'
+
     def test_law_named_on_two_bills_counts_for_the_one_with_the_action(self, govinfo):
         for name in ("hr766", "s766", "hr3377"):
             govinfo.put(fixture_bytes(f"BILLSTATUS-119{name}.xml"))
@@ -780,6 +814,22 @@ class TestRawFiles:
             assert stamps[f"BILLSTATUS-119-{t}.zip"] == "01-Dec-2026 12:31"
             # The listing as GovInfo served it; reconcile_congress.py compares it with the zip.
             assert json.loads((kept / f"listing-{t}.json").read_text(encoding="utf-8")) == json.loads(govinfo.listing(t))
+
+    @pytest.mark.parametrize("link", [
+        "http://169.254.169.254/latest/meta-data/BILLSTATUS-119-s.zip",
+        "https://www.govinfo.gov.example.net/bulkdata/BILLSTATUS/119/s/BILLSTATUS-119-s.zip",
+        "http://www.govinfo.gov/bulkdata/BILLSTATUS/119/s/BILLSTATUS-119-s.zip",
+    ])
+    def test_a_zip_is_requested_only_from_govinfos_bulk_data_folder(self, govinfo, link):
+        # D-062: the zip's address comes from GovInfo's listing. One that points anywhere but
+        # https://www.govinfo.gov/bulkdata/ is refused, not followed.
+        govinfo.zip_links["s"] = link
+
+        with pytest.raises(cs.CongressBuildError):
+            run_refresh(govinfo)
+
+        assert link not in govinfo.calls
+        assert not os.path.exists(cs.congress_cache_path(119))
 
     def test_nothing_is_downloaded_when_the_stats_file_already_matches_the_listing(self, govinfo, tmp_path, clock):
         # The nightly job starts with the committed stats file and no kept zips.
@@ -1086,6 +1136,7 @@ class TestNewest:
         [],
         ["--congress", "119", "--newest", "2"],
         ["--newest", "2", "--offline"],
+        ["--newest", "0"],
     ])
     def test_a_wrong_command_line_requests_nothing(self, site, argv):
         import refresh_congress

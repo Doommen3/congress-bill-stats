@@ -1,9 +1,10 @@
 name: Refresh Congress data
 
-# Nightly: read GovInfo's BILLSTATUS listings for the two newest Congresses,
-# download only the zips that changed, rebuild and check the stats files, and
-# commit cache/congress/ to main. The site serves these committed files, so the
-# host redeploys on that commit.
+# Nightly: read GovInfo's BILLSTATUS listings for the two newest Congresses.
+# Where a zip changed, download that Congress's four zips (the runner keeps
+# none from the night before), rebuild and check its stats file. Commit
+# cache/congress/ to main. The site serves these committed files, so the host
+# redeploys on that commit.
 #
 # A night with no changes at GovInfo downloads and rebuilds nothing, but still
 # records the check in each stats file ("verified_at"), so there is one small

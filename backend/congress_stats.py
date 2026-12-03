@@ -349,6 +349,9 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
 
     sponsored = sum(r["sponsored_total"] for r in out_rows)
     enacted = sum(r["enacted_total"] for r in out_rows)
+    # The page writes these fields into HTML and the nightly job ships GovInfo's text unread (D-062).
+    marked_up = sorted({r["bioguideId"] for r in out_rows
+                        if any(c in r[f] for f in ("bioguideId", "sponsorName", "party", "state") for c in "<>")})
     # A law of this Congress set aside on one bill must be counted on another, or a law may be missing
     # from the count. One numbered for another Congress cannot be this Congress's law (D-057).
     unconfirmed = sorted({law["number"] for law in set_aside
@@ -359,9 +362,12 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
         "sponsored_add_up": sponsored + summary["bills_without_sponsor"] == summary["total_bills"],
         "enacted_add_up": enacted + summary["laws_without_sponsor"] == summary["total_laws"],
         "laws_confirmed": not unconfirmed,
+        "no_markup": not marked_up,
     }
     if unconfirmed:
         problems.append(f"laws named only once and counted on no bill: {', '.join(unconfirmed)}")
+    if marked_up:
+        problems.append(f"< or > in the text of members {', '.join(marked_up)}")
     if not checks["sponsored_add_up"]:
         problems.append(f"sum(sponsored) {sponsored} + {summary['bills_without_sponsor']} without a sponsor "
                         f"!= total_bills {summary['total_bills']}")
@@ -445,6 +451,11 @@ def build_congress_stats(congress: int, offline: bool = False) -> dict:
             _write_json(stats_path, previous)
             return previous
 
+        # A zip's address comes from GovInfo's listing; one outside GovInfo's bulk data folder is refused (D-062).
+        for bill_type, entry in zip_entries.items():
+            if not (entry.get("link") or "").startswith(GOVINFO_BULK + "/"):
+                raise CongressBuildError(f"GovInfo's {bill_type} listing for Congress {congress} points its zip "
+                                         f"outside {GOVINFO_BULK}/: {entry.get('link')!r}")
         for bill_type in COUNTED_TYPES:
             zip_name = _zip_name(congress, bill_type)
             if stamps.get(zip_name) != zip_stamps[bill_type] or not os.path.exists(os.path.join(folder, zip_name)):

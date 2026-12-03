@@ -20,7 +20,7 @@ python backend/refresh_illinois.py --session 103 --full --offline   # re-parse k
 python backend/scripts/reconcile_il_sponsors.py data/ilga/104/bills --session 104   # parser cross-check
 
 # Congress data
-python backend/refresh_congress.py --congress 119             # one Congress; downloads only the zips that changed at GovInfo
+python backend/refresh_congress.py --congress 119             # one Congress; downloads only zips not already held unchanged
 python backend/refresh_congress.py --congress 119 --offline   # rebuild from kept zips, no requests
 python backend/refresh_congress.py --newest 2                 # what the nightly job runs
 python backend/scripts/reconcile_congress.py data/govinfo/119 --congress 119   # independent check; must exit 0
@@ -72,13 +72,14 @@ Standing decisions D-044 and D-052.
 
 - Every request to GovInfo goes through `govinfo_get` in `congress_stats.py`, which sends one request at a time and waits 2 seconds after the previous response. One-off `curl` or script requests wait 2 seconds too.
 - Never request a zip already held. Zips, the listing served with each and `stamps.json` are kept in `data/govinfo/<N>/`, which git ignores; do not commit it.
-- A zip is requested only when a rebuild is needed and the kept copy is missing or GovInfo's timestamp differs from `stamps.json`. `--offline` requests nothing and refuses to run when a kept zip is older than the one the stats file was built from.
+- A zip is requested only when a rebuild is needed and the kept copy is missing or GovInfo's timestamp differs from `stamps.json`, and only from an address under `https://www.govinfo.gov/bulkdata/` (D-062). The nightly runner keeps no zips, so a rebuild there downloads all four of that Congress. `--offline` requests nothing and refuses to run when a kept zip is older than the one the stats file was built from.
 
 ## Congress parsing rules that the code alone does not explain
 
 - Only hr, s, hjres and sjres are counted (D-040). Simple and concurrent resolutions are not downloaded.
 - Sponsors, cosponsors, laws and actions are read from the direct children of `<bill>` only. Amendments inside the same file carry their own `sponsors` and `cosponsors`.
 - A measure is a law only when its file says so twice: a `<laws>` entry and a "Became Public/Private Law No:" action, or a "Signed by President." action where the file has no such action at all (D-053, D-056). GovInfo's files can be wrong (H.R. 766 of the 119th names S. 766's law); a law named once is set aside, not counted. Do not loosen this to make a build pass.
+- A build fails when a member's id, name, party or state contains `<` or `>` (D-062). The page writes those fields as HTML without escaping them (`BACKLOG.md` B-16); do not remove the check before the page is fixed.
 - Rows are keyed by (Bioguide id, chamber); `total_legislators` counts people, not rows (D-051). Name, party and state come from the member's most recent measure in that chamber.
 - Some measures name no sponsor (reserved House numbers, four debt-limit joint resolutions that became law). They count as bills, and as laws where enacted, on nobody's row (D-055, D-059).
 - Congress.gov counts reserved House bill numbers that GovInfo publishes no file for, so check 3c shows a small difference in House bills (D-059).
