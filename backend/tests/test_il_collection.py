@@ -482,6 +482,54 @@ class TestRefresh:
         assert not [r for r in stats["rows"] if "Nobody" in r["sponsorName"]]
         assert db_bill("104-hb-9")["sponsor_member_id"] is None
 
+    @staticmethod
+    def refuse(ilga, monkeypatch, refused):
+        """Make ILGA fail on the bill files named in `refused`, as il_http_get does once its retries run out."""
+        answer = ilga.get
+
+        def get(url, *args, **kwargs):
+            if url.rsplit("/", 1)[-1].upper().replace(".XML", "") in refused:
+                ilga.calls.append(url)
+                raise RuntimeError("ILGA FTP error: HTTPError")
+            return answer(url, *args, **kwargs)
+
+        monkeypatch.setattr(il, "il_http_get", get)
+
+    @staticmethod
+    def put_house_bills(ilga, numbers):
+        for n in numbers:
+            ilga.put(f"10400HB{n:04d}.xml", bill_xml(
+                "Rep. Bob Brown", [("2/7/2026", "House", "Filed with the Clerk by Rep. Bob Brown")]
+            ), "2/7/2026 11:21 PM")
+
+    def test_run_stops_after_five_failed_files_in_a_row(self, ilga, monkeypatch):
+        self.put_house_bills(ilga, range(3, 11))   # HB 3 to HB 10: eleven files listed with the fixture's three
+        # ILGA starts refusing at HB 3 and does not stop.
+        self.refuse(ilga, monkeypatch, {f"10400HB{n:04d}" for n in range(3, 11)} | {"10400SB0001"})
+
+        ilga.calls.clear()
+        with pytest.raises(RuntimeError, match="in a row"):
+            il.build_il_stats(104)
+
+        # HB 1 and HB 2 arrive, HB 3 to HB 7 are the five refusals, and nothing after them is requested.
+        assert ilga.bill_fetches() == [f"10400HB{n:04d}" for n in range(1, 8)]
+
+        # What did arrive is kept: once ILGA answers again, only the files we lack are requested.
+        monkeypatch.setattr(il, "il_http_get", ilga.get)
+        stats = run_refresh(ilga)
+        assert ilga.bill_fetches() == [f"10400HB{n:04d}" for n in range(3, 11)] + ["10400SB0001"]
+        assert stats["summary"]["total_bills"] == 11
+
+    def test_scattered_failures_do_not_stop_the_run(self, ilga, monkeypatch):
+        self.put_house_bills(ilga, range(3, 12))   # HB 3 to HB 11
+        # Four refusals, one file that arrives, four more refusals: never five in a row.
+        self.refuse(ilga, monkeypatch, {f"10400HB{n:04d}" for n in (3, 4, 5, 6, 8, 9, 10, 11)})
+
+        stats = run_refresh(ilga)
+
+        assert len(ilga.bill_fetches()) == 12            # every listed file was tried
+        assert stats["summary"]["total_bills"] == 4      # HB 1, HB 2, HB 7 and SB 1
+
 
 # =======================
 # Raw files: kept, and never requested twice
@@ -580,6 +628,32 @@ class TestRawFiles:
         with pytest.raises(RuntimeError):
             il.build_il_stats(104, offline=True)
         assert ilga.calls == []
+
+    @staticmethod
+    def member_requests(ilga):
+        return [u.rsplit("/", 1)[-1] for u in ilga.calls if "/Members/" in u]
+
+    def test_kept_member_files_are_not_requested_again(self, ilga):
+        ilga.calls.clear()
+        il.build_il_stats(104, kept_members=True)    # nothing held yet: each file is requested once
+        assert self.member_requests(ilga) == ["104HouseMembers.xml", "104SenateMembers.xml"]
+
+        ilga.calls.clear()
+        stats = il.build_il_stats(104, kept_members=True)
+        assert self.member_requests(ilga) == []      # held: read from the kept copies
+        assert stats["summary"]["total_legislators"] == 5
+
+        run_refresh(ilga)                            # without it, as the nightly job runs, the roster is read afresh
+        assert len(self.member_requests(ilga)) == 2
+
+    def test_kept_members_flag_on_the_command_line(self, ilga):
+        import refresh_illinois
+
+        run_refresh(ilga)
+        ilga.calls.clear()
+
+        assert refresh_illinois.main(["--session", "104", "--kept-members"]) == 0
+        assert self.member_requests(ilga) == []
 
 
 # =======================
@@ -695,6 +769,45 @@ class TestRoster:
             ("house", True, 7, 1),
             ("senate", False, 3, 1),
         ]
+
+    def test_member_file_without_first_and_last_name(self):
+        # ILGA's member files for the 98th to 102nd GA carry Name, Party and District only.
+        members = il.parse_members_xml(
+            "<Members>"
+            "<Member><Name>Jaime M. Andrade, Jr.</Name><Party>D</Party><District>40</District></Member>"
+            "<Member><Name>Carol Ammons</Name><Party>D</Party><District>103</District></Member>"
+            "</Members>",
+            "house", 102,
+        )
+
+        assert [(m["first_name"], m["last_name"]) for m in members] == [("Jaime", "Andrade"), ("Carol", "Ammons")]
+        matcher = il.ILNameMatcher(members)
+        assert matcher.match("Rep. Jaime Andrade", "house")["district"] == 40    # first + last
+        assert matcher.match("Rep. C. Ammons", "house")["district"] == 103        # the only Ammons
+
+        # Where ILGA gives the fields, they are kept as given.
+        own = il.parse_members_xml(
+            "<Members><Member><Name>Terra Costa Howard</Name><Party>D</Party><District>42</District>"
+            "<FirstName>Terra</FirstName><LastName>Costa Howard</LastName></Member></Members>",
+            "house", 104,
+        )
+        assert (own[0]["first_name"], own[0]["last_name"]) == ("Terra", "Costa Howard")
+
+    def test_build_prints_unmatched_sponsor_names(self, ilga, capsys):
+        for n in (3, 4):   # two bills carrying two names that are on no roster
+            ilga.put(f"10400HB{n:04d}.xml", bill_xml(
+                "Rep. Zed Zimmer and Yan Young",
+                [
+                    ("1/9/2025", "House", "Filed with the Clerk by Rep. Zed Zimmer"),
+                    ("2/1/2025", "House", "Added Co-Sponsor Rep. Yan Young"),
+                ],
+            ), "2/1/2025 11:21 PM")
+
+        run_refresh(ilga)
+
+        lines = [l for l in capsys.readouterr().out.splitlines() if "Zed Zimmer" in l or "Yan Young" in l]
+        assert len(lines) == 2                                 # one line a name, however many bills carry it
+        assert all("house" in l.lower() for l in lines)        # with the chamber it was looked for in
 
     def test_shipped_overrides_file_is_well_formed(self):
         with open(os.path.join(BACKEND, "il_roster_overrides.json"), encoding="utf-8") as f:

@@ -17,6 +17,8 @@ cd backend && python -m pytest tests/test_il_collection.py::TestRawFiles::test_o
 # Illinois data
 python backend/refresh_illinois.py --session 104            # request only what changed at ILGA
 python backend/refresh_illinois.py --session 103 --full --offline   # re-parse kept files, no requests
+IL_FTP_ROOT=https://ftp.ilga.gov IL_REQUEST_DELAY=0.0715 IL_MAX_FETCH_PER_RUN=0 \
+  python backend/refresh_illinois.py --session 102 --kept-members   # first load of a past session; ask Devin first (D-065)
 python backend/scripts/reconcile_il_sponsors.py data/ilga/104/bills --session 104   # parser cross-check
 
 # Congress data
@@ -50,9 +52,12 @@ One FastAPI app (`backend/main.py`) serves the static page and the JSON API. Beh
 
 ## ILGA request rules
 
-These are standing decisions (D-024, D-033, D-037 in `docs/decisions.md`), not suggestions.
+These are standing decisions (D-024, D-033, D-037, D-065, D-066 in `docs/decisions.md`), not suggestions.
 
 - Every request to ILGA goes through `il_http_get` in `illinois_stats.py`, which sends one request at a time and waits 10 seconds after the previous response (ILGA's `robots.txt` crawl delay). Never fetch ILGA in parallel, and make one-off `curl` or script requests wait 10 seconds too.
+- The one other pace is the first load of a past session: at most 140 requests in any 10 seconds (D-066), still one at a time, set with `IL_REQUEST_DELAY=0.0715` on that command only. The nightly job and every other request keep the 10 seconds. ILGA's `robots.txt` says `Crawl-delay: 10` and nothing about connections; "one at a time" is this project's rule.
+- Ask Devin before the first request for each past session (D-065). The round is in `.claude/plans/il-past-sessions.md`.
+- A refresh stops itself after 5 failed bill files in a row (D-070). Read the log before starting it again; do not loop on a refusing server.
 - Never request a file already held. Raw files are kept in `data/ilga/<session>/` (member files, `bills/*.xml`, and `stamps.json` with ILGA's timestamp per file). That folder is ignored by git and exists only on the machine that fetched it; do not commit it.
 - A bill file is requested only when the kept copy is missing or ILGA's listing timestamp differs from `stamps.json`. `--full` re-parses kept files. `--offline` requests nothing and refuses to run if a kept file is older than what the database holds.
 - `IL_MAX_FETCH_PER_RUN` caps requests, not re-parsing.

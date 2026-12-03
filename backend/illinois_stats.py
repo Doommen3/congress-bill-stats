@@ -42,6 +42,7 @@ IL_ROSTER_OVERRIDES_PATH = os.environ.get(
 IL_MAX_WORKERS = int(os.environ.get("IL_MAX_WORKERS", "1"))
 IL_REQUEST_DELAY = float(os.environ.get("IL_REQUEST_DELAY", "10"))
 IL_MAX_FETCH_PER_RUN = int(os.environ.get("IL_MAX_FETCH_PER_RUN", "1500"))  # 0 means no cap
+IL_MAX_FAILED_IN_A_ROW = 5  # a run stops requesting bill files after this many failures in a row
 # ILGA answers 403 to the python-requests User-Agent.
 IL_USER_AGENT = os.environ.get("IL_USER_AGENT", "il-bill-stats/1.0")
 # ilga.gov does not send its intermediate certificate; we ship it.
@@ -715,6 +716,12 @@ class ILNameMatcher:
 # =======================
 # XML Parsing
 # =======================
+def _first_and_last(name: str) -> Tuple[str, str]:
+    """First and last word of a full name, suffix (Jr., III, ...) dropped; ("", "") for no name."""
+    parts = SUFFIX_PATTERN.sub("", name.strip()).split()
+    return (parts[0], parts[-1]) if parts else ("", "")
+
+
 def parse_members_xml(xml_content: str, chamber: str, ga_session: int) -> List[Dict[str, Any]]:
     """
     Parse member XML file and return list of member dicts.
@@ -740,8 +747,9 @@ def parse_members_xml(xml_content: str, chamber: str, ga_session: int) -> List[D
 
     for member_elem in root.findall('.//Member'):
         name = _get_text(member_elem, 'Name') or _get_text(member_elem, 'MemberName') or ""
-        first_name = _get_text(member_elem, 'FirstName') or ""
-        last_name = _get_text(member_elem, 'LastName') or ""
+        first, last = _first_and_last(name)  # the 98th to 102nd GA's files give Name only
+        first_name = _get_text(member_elem, 'FirstName') or first
+        last_name = _get_text(member_elem, 'LastName') or last
         party = _get_text(member_elem, 'Party') or ""
         district_str = _get_text(member_elem, 'District') or "0"
         title = _get_text(member_elem, 'Title') or ""
@@ -933,13 +941,15 @@ class ILDataFetcher:
     IL_RAW_DIR/<session>/, and stamps.json there records ILGA's timestamp for each
     kept bill file, so a bill file we hold unchanged is read from disk, not requested.
     With offline=True nothing is requested: members, the bill list and bills all come
-    from the kept files.
+    from the kept files. With kept_members=True a member file is read from its kept
+    copy when one exists, and requested only when it does not.
     """
 
-    def __init__(self, ga_session: int = 104, offline: bool = False):
+    def __init__(self, ga_session: int = 104, offline: bool = False, kept_members: bool = False):
         self.ga_session = ga_session
         self.session_str = str(ga_session)
         self.offline = offline
+        self.kept_members = kept_members
         self.members_url = f"{IL_FTP_ROOT}/Members"
         self.bills_url = f"{IL_FTP_ROOT}/legislation/{ga_session}/BillStatus/XML"
         self.raw_dir = os.path.join(IL_RAW_DIR, str(ga_session))
@@ -950,9 +960,9 @@ class ILDataFetcher:
             with open(self.stamps_path, encoding="utf-8") as f:
                 self.stamps = json.load(f)
 
-    def _read(self, url: str, path: str) -> str:
-        """A file's text: requested from ILGA and kept at path, or read from path when offline."""
-        if self.offline:
+    def _read(self, url: str, path: str, use_kept: bool = False) -> str:
+        """A file's text: requested from ILGA and kept at path, or read from path when offline (or use_kept and held)."""
+        if self.offline or (use_kept and os.path.exists(path)):
             with open(path, "rb") as f:
                 return _decode_xml(f.read())
         raw = il_http_get(url).content
@@ -978,7 +988,9 @@ class ILDataFetcher:
         # Fetch House members
         house_url = f"{self.members_url}/{self.ga_session}HouseMembers.xml"
         try:
-            house_xml = self._read(house_url, os.path.join(self.raw_dir, f"{self.ga_session}HouseMembers.xml"))
+            house_xml = self._read(
+                house_url, os.path.join(self.raw_dir, f"{self.ga_session}HouseMembers.xml"), self.kept_members
+            )
             house_members = parse_members_xml(house_xml, "house", self.ga_session)
             print(f"[il_fetch] Fetched {len(house_members)} House members", flush=True)
         except Exception as e:
@@ -987,7 +999,9 @@ class ILDataFetcher:
         # Fetch Senate members
         senate_url = f"{self.members_url}/{self.ga_session}SenateMembers.xml"
         try:
-            senate_xml = self._read(senate_url, os.path.join(self.raw_dir, f"{self.ga_session}SenateMembers.xml"))
+            senate_xml = self._read(
+                senate_url, os.path.join(self.raw_dir, f"{self.ga_session}SenateMembers.xml"), self.kept_members
+            )
             senate_members = parse_members_xml(senate_xml, "senate", self.ga_session)
             print(f"[il_fetch] Fetched {len(senate_members)} Senate members", flush=True)
         except Exception as e:
@@ -1176,8 +1190,8 @@ def _build_roster(
 
     seeded = []
     for m in seeded_former:
-        parts = SUFFIX_PATTERN.sub("", m["name"].strip()).split()
-        seeded.append(dict(m, first_name=parts[0], last_name=parts[-1], title=None))
+        first, last = _first_and_last(m["name"])
+        seeded.append(dict(m, first_name=first, last_name=last, title=None))
 
     taken = set()  # (chamber, name) of former entries already added
     for m in seeded + stored:
@@ -1302,12 +1316,28 @@ def _fetch_and_store_bills(
     aliases: Dict[str, str],
     matcher: ILNameMatcher,
 ) -> int:
-    """Fetch, parse and store bill files, replacing each whole row. A file that fails stays stale."""
+    """
+    Fetch, parse and store bill files, replacing each whole row. A file that fails stays
+    stale. After IL_MAX_FAILED_IN_A_ROW failures in a row no further file is requested:
+    what arrived is stored, then the run raises.
+    """
     print(f"[il_build] Fetching {len(filenames)} new or changed bill files", flush=True)
     stored, failed = 0, 0
+    in_a_row, skipped = 0, 0
     batch: List[Dict[str, Any]] = []
+
+    def fetch(filename: str) -> Optional[Dict[str, Any]]:
+        # Counted in the worker, so a queued file is never requested once the limit is reached.
+        nonlocal in_a_row, skipped
+        if in_a_row >= IL_MAX_FAILED_IN_A_ROW:
+            skipped += 1
+            return None
+        bill = fetcher.fetch_bill(filename, listing[filename])
+        in_a_row = 0 if bill else in_a_row + 1
+        return bill
+
     with ThreadPoolExecutor(max_workers=IL_MAX_WORKERS) as pool:
-        futures = {pool.submit(fetcher.fetch_bill, f, listing[f]): f for f in filenames}
+        futures = {pool.submit(fetch, f): f for f in filenames}
         for fut in as_completed(futures):
             bill = fut.result()
             if not bill:
@@ -1326,11 +1356,18 @@ def _fetch_and_store_bills(
         il_db.save_il_bills_batch(ga_session, batch)
         stored += len(batch)
     fetcher.save_stamps()
+    failed -= skipped  # a skipped file was never requested
     print(f"[il_build] Stored {stored} bills, {failed} failed (left stale for the next run)", flush=True)
+    if skipped or in_a_row >= IL_MAX_FAILED_IN_A_ROW:
+        raise RuntimeError(
+            f"IL GA {ga_session}: {IL_MAX_FAILED_IN_A_ROW} bill files in a row failed; stopped, {skipped} files not tried"
+        )
     return stored
 
 
-def build_il_stats(ga_session: int, incremental: bool = True, offline: bool = False) -> Dict[str, Any]:
+def build_il_stats(
+    ga_session: int, incremental: bool = True, offline: bool = False, kept_members: bool = False
+) -> Dict[str, Any]:
     """
     Refresh one GA session from ILGA, store it and return its stats.
 
@@ -1342,10 +1379,11 @@ def build_il_stats(ga_session: int, incremental: bool = True, offline: bool = Fa
     A bill file is requested from ILGA only when our kept copy (IL_RAW_DIR) is missing
     or older than ILGA's; incremental=False therefore re-parses kept files. With
     offline=True no request is made at all, and the run refuses to start if a kept
-    file is older than the version the database already holds.
+    file is older than the version the database already holds. With kept_members=True
+    a member file already kept is read from disk instead of requested (a finished session).
     """
     print(f"[il_build] Starting refresh for IL GA session {ga_session} (incremental={incremental})", flush=True)
-    fetcher = ILDataFetcher(ga_session, offline=offline)
+    fetcher = ILDataFetcher(ga_session, offline=offline, kept_members=kept_members)
 
     # 1. Members. Refuse to run on a broken member file, before any write.
     house_members, senate_members = fetcher.fetch_members()
@@ -1402,6 +1440,9 @@ def build_il_stats(ga_session: int, incremental: bool = True, offline: bool = Fa
 
     # 7. Stats from stored bills and the roster
     stats, laws = compute_il_stats(ga_session, bills, roster, matcher, len(house_members) + len(senate_members))
+    unmatched = {(u["chamber"], u["normalized"]): u["name"] for u in matcher.unmatched}  # one line a name
+    for (chamber, _), name in sorted(unmatched.items()):
+        print(f"[il_build] Unmatched: {chamber} | {name}", flush=True)
 
     # 8. Persist only what changed
     stored_stats = il_db.load_il_stats_cache(ga_session)

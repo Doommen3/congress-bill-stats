@@ -4,7 +4,7 @@ store them, and rebuild the stats file the site serves. Writes nothing when ILGA
 has nothing new.
 
 Usage (from the repo root):
-    python backend/refresh_illinois.py [--session 104] [--full] [--offline]
+    python backend/refresh_illinois.py [--session 104] [--full] [--offline] [--kept-members]
 
 A bill file is requested from ILGA only when the copy kept in data/ilga/ is missing
 or older than ILGA's. --offline requests nothing and rebuilds from the kept files.
@@ -29,6 +29,11 @@ def main(argv=None) -> int:
         "--offline", action="store_true",
         help="request nothing from ILGA: use the member files, bill list and bill files kept in data/ilga/",
     )
+    parser.add_argument(
+        "--kept-members", action="store_true",
+        help="read a member file from data/ilga/ when it is held and request it only when it is not "
+        "(for a finished session, whose roster no longer changes)",
+    )
     args = parser.parse_args(argv)
 
     # Imported after argument parsing: importing illinois_stats initialises the database.
@@ -41,7 +46,9 @@ def main(argv=None) -> int:
             with open(illinois_stats.il_cache_path(args.session), encoding="utf-8") as f:
                 before = json.load(f).get("generated_at")
 
-        stats = illinois_stats.build_il_stats(args.session, incremental=not args.full, offline=args.offline)
+        stats = illinois_stats.build_il_stats(
+            args.session, incremental=not args.full, offline=args.offline, kept_members=args.kept_members
+        )
     except Exception:
         traceback.print_exc()
         return 1

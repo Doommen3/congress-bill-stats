@@ -234,3 +234,19 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Out of scope: the network graph and timeline, unless they write source text as HTML too (check and say)
 - Needs from Devin: nothing
 - Links: `docs/congress-pipeline-report.md` ("Known limits")
+
+### B-17 Past Illinois General Assemblies are retrieved one at a time, at the pace Devin set
+- Status: In progress
+- Tier: 2
+- Priority: 15
+- Why: "I want to plan and set up a process that retrieves data for the past ILGA sessions following the rules. Lets go one year at a time, and always ask me before starting a new year." (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226_02, line 3)
+- Acceptance:
+  - A refresh stops after 5 failed bill files in a row; a member file without first and last names still matches by surname; the build prints each unmatched sponsor name; `--kept-members` requests no member file already held (tests)
+  - No bill file of a session is requested before Devin's go-ahead for that session is a `DECIDED` row in `docs/decisions.md`
+  - A past-session load never sends more than 140 requests in any 10 seconds (D-066): requests in `data/ilga/<N>/fetch.log` divided by the run's seconds is 14 or less
+  - For each loaded session: stored HB and SB counts equal ILGA's listing, stored Public Acts equal ILGA's list, `reconcile_il_sponsors.py` check 1 shows 0 disagreements, and `docs/il-<N>-load-report.md` exists
+  - A session is in `/api/il-sessions` and the selector only after those checks pass
+- Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`, plus the checks table in the spec for each session
+- Out of scope: the 93rd to 97th, which have no member files at ILGA (D-072); resolutions (B-04); the check 2 limit (B-02); the 105th (B-05)
+- Needs from Devin: a go-ahead before each session's first request (Gate A) and before each push (Gate B)
+- Links: spec `.claude/plans/il-past-sessions.md`, approved 2026-12-03; branch `feat/il-past-sessions`; D-065 to D-074
