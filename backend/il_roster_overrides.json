@@ -52,5 +52,32 @@
       {"name": "Thomas Cullerton", "chamber": "senate", "district": 23, "party": "D"},
       {"name": "Scott M. Bennett", "chamber": "senate", "district": 52, "party": "D"}
     ]
+  },
+  "101": {
+    "aliases": {},
+    "former_members": [
+      {"name": "Allen Skillicorn", "chamber": "house", "district": 66, "party": "R"},
+      {"name": "Arthur Turner", "chamber": "house", "district": 9, "party": "D"},
+      {"name": "Celina Villanueva", "chamber": "house", "district": 21, "party": "D"},
+      {"name": "Jerry Costello, II", "chamber": "house", "district": 116, "party": "D"},
+      {"name": "Jonathan \"Yoni\" Pizer", "chamber": "house", "district": 12, "party": "D"},
+      {"name": "Linda Chapa LaVia", "chamber": "house", "district": 83, "party": "D"},
+      {"name": "Lindsay Parkhurst", "chamber": "house", "district": 79, "party": "R"},
+      {"name": "Luis Arroyo", "chamber": "house", "district": 3, "party": "D"},
+      {"name": "Margo McDermed", "chamber": "house", "district": 37, "party": "R"},
+      {"name": "Melissa Conyears-Ervin", "chamber": "house", "district": 10, "party": "D"},
+      {"name": "Michael P. McAuliffe", "chamber": "house", "district": 20, "party": "R"},
+      {"name": "Robert Martwick", "chamber": "house", "district": 19, "party": "D"},
+      {"name": "Sara Feigenholtz", "chamber": "house", "district": 12, "party": "D"},
+      {"name": "Chuck Weaver", "chamber": "senate", "district": 37, "party": "R"},
+      {"name": "Iris Y. Martinez", "chamber": "senate", "district": 20, "party": "D"},
+      {"name": "Jennifer Bertino-Tarrant", "chamber": "senate", "district": 49, "party": "D"},
+      {"name": "John G. Mulroe", "chamber": "senate", "district": 10, "party": "D"},
+      {"name": "Martin A. Sandoval", "chamber": "senate", "district": 11, "party": "D"},
+      {"name": "Terry Link", "chamber": "senate", "district": 30, "party": "D"},
+      {"name": "Toi W. Hutchinson", "chamber": "senate", "district": 40, "party": "D"},
+      {"name": "William E. Brady", "chamber": "senate", "district": 44, "party": "R"},
+      {"name": "John J. Cullerton", "chamber": "senate", "district": 6, "party": "D"}
+    ]
   }
 }

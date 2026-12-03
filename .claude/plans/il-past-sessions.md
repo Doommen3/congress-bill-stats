@@ -249,6 +249,15 @@ reads the list; `.claude/data-dictionary.md` counts; `README.md`;
 
 The rows as recorded are in `docs/decisions.md`; that file governs if the two differ.
 
+## How the 102nd and 101st rounds were run (use the same for the next)
+
+1. Devin's go-ahead recorded as a `DECIDED` row; branch `feat/il-<N>-session` from `main`.
+2. The B1 command, with every output line given a timestamp and written to `data/ilga/<N>/fetch.log`, run in the background. A watcher reads that log and stops the fetch (SIGTERM to the Python process) on a `<- 429` or `<- 403` line or on more than 140 `GET` lines in 10 seconds (3 allowed for timing noise). To stop a run by hand, do it just after `stamps.json` changes, so no held file loses its timestamp.
+3. Unmatched names from the build: look each up in ILGA's member files of session N-1 (`ILDataFetcher(N-1, kept_members=True).fetch_members()` with `IL_FTP_ROOT=https://ftp.ilga.gov`, two requests 10 s apart) and find who holds the seat in the final file of N; a public source for anyone not in N-1. Seed them in `backend/il_roster_overrides.json`, rebuild with `--full --offline`.
+4. `IL_FTP_ROOT=https://ftp.ilga.gov python backend/scripts/check_il_session.py <N> --public-acts` (one request). Read the names it lists as matched to a member whose name differs: a different person there is a departed member the unmatched list did not show (Scott M. Bennett in the 102nd, John J. Cullerton in the 101st). Seed, rebuild, run it again without the flag.
+5. `reconcile_il_sponsors.py`, a second build (`--offline`, must say "no change"), the tests, and the four routes on a local copy of the app.
+6. Session list in `get_available_sessions()`, the `<option>` in `frontend/static/index.html`, the session-list test, data dictionary, README, `CLAUDE.md`, the load report, this table. Commit, then Gate B.
+
 ## Status
 
 | Step | Status | Evidence | Commit |
@@ -256,7 +265,7 @@ The rows as recorded are in `docs/decisions.md`; that file governs if the two di
 | Part A: setup | done 2026-12-03 | Suite: 206 passed, 2 skipped. The 103rd rebuilt offline into a scratch database: 9,926 bills, 1,082 laws, 0 unmatched, equal to the committed stats file. Held 102nd member files: 118 and 59 members, each with a first and last name. Committed database and stats files unchanged. Reviewer: nothing blocking | `0bb4cdf3`, pushed to `main` 2026-12-03 (D-076) |
 | 102nd (2021-2022) | done: pushed to `main` 2026-12-03 (D-082) | 10,123 bills, 1,144 Public Acts, 191 rows (14 former), 0 unmatched; report `docs/il-102-load-report.md` | `f888756b` on `feat/il-102-session` |
 | Pace fix (D-077 to D-079), made during the 102nd round at Devin's instruction | done 2026-12-03, `8fc60966`. Measured: 132 per 10 s on average, 135 at most | The 102nd load ran at about 50 requests per 10 s, a third of the 140 Devin set. A past-session load must reach 140 per 10 s and not exceed it | |
-| 101st (2019-2020) | Gate A passed 2026-12-03 (D-083); round in progress on `feat/il-101-session` | member files held in `data/ilga/101/` | |
-| 100th (2017-2018) | not started | | |
+| 101st (2019-2020) | built and checked 2026-12-03; waits at Gate B (push) | 9,913 bills, 673 Public Acts, 198 rows (22 former), 0 unmatched; 132 requests per 10 s, 135 at most; report `docs/il-101-load-report.md` | on `feat/il-101-session` |
+| 100th (2017-2018) | waits at Gate A | member files held in `data/ilga/100/` | |
 | 99th (2015-2016) | not started | | |
 | 98th (2013-2014) | not started | | |
