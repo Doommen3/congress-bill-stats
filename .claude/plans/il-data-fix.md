@@ -184,14 +184,15 @@ Start 2026-12-02T23:27Z. Budget 150 min. Thresholds: 50% 00:42Z, 100% 01:57Z,
 
 | Step | State | Evidence |
 |---|---|---|
-| 0 | done | red observed 2026-12-02T23:45Z |
-| 1 | pending | |
-| 2 | pending | |
-| 3 | pending | |
-| 4 | pending | |
-| 5 | pending | |
-| 6 | pending | |
-| 7 | pending | |
+| 0 | done | 801a831; red observed 2026-12-02T23:45Z |
+| 1 | done | c18159a; orchestrator re-ran: 16 passed, reconcile 10089/0/39 |
+| 2 | done | c8a2483; orchestrator re-ran: suite green, reconcile exit 0 |
+| 3 | done | 7e48e8c; `--help` exit 0, app.js syntax ok |
+| 2b | done | 88878f7; fix-cycle 1 of the roster rule (D-019), 30 collection tests pass |
+| 4 | done | rebuilt 2026-12-03T00:12Z from the mirror; independent recount all pass; second run byte-identical; `docs/il-data-fix-report.md` |
+| 5 | done | workflow parses; triggers `schedule`, `workflow_dispatch` only |
+| 6 | in progress | data-integrity review dispatched 2026-12-03T00:13Z |
+| 7 | pending | ask Devin before pushing |
 
 ## Sponsor action wordings seen in the 104th GA (HB and SB, 2026-12-02)
 
