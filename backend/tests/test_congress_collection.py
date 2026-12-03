@@ -277,6 +277,7 @@ class FakeGovInfo:
         self.files = {t: {} for t in COUNTED + NOT_COUNTED}   # type -> {file name: bytes}
         self.zip_stamps = {t: "01-Dec-2026 12:31" for t in COUNTED + NOT_COUNTED}
         self.left_out_of_zip = set()
+        self.zipless = set()   # types whose listing names no zip
         self.calls = []
 
     def put(self, raw, stamp=None, name=None):
@@ -317,9 +318,10 @@ class FakeGovInfo:
             self._entry(bill_type, name, len(raw), "10-Nov-2026 12:22")
             for name, raw in sorted(self.files[bill_type].items())
         ]
-        entries.append(self._entry(
-            bill_type, self.zip_name(bill_type), len(self.zip_bytes(bill_type)), self.zip_stamps[bill_type]
-        ))
+        if bill_type not in self.zipless:
+            entries.append(self._entry(
+                bill_type, self.zip_name(bill_type), len(self.zip_bytes(bill_type)), self.zip_stamps[bill_type]
+            ))
         return json.dumps({"files": entries}).encode("utf-8")
 
     def get(self, url, *args, **kwargs):
@@ -873,6 +875,226 @@ class TestCommand:
 
         assert refresh_congress.main(["--congress", "119", "--offline"]) == 0
         assert govinfo.calls == []
+
+
+# =======================
+# The nightly command: the newest Congresses GovInfo lists (D-047, D-061)
+# =======================
+TOP_LISTING = "https://www.govinfo.gov/bulkdata/json/BILLSTATUS"
+
+
+def not_found(url):
+    """What govinfo_get raises for a folder GovInfo does not have (it answered HTTP 404 on 2026-12-03)."""
+    response = FakeResponse(b"The Requested Resource could not be found.", status_code=404)
+    return cs.requests.exceptions.HTTPError(f"404 Client Error: Not Found for url: {url}", response=response)
+
+
+class FakeGovInfoSite:
+    """
+    Several Congresses behind the one door. The top listing has what GovInfo served for
+    /bulkdata/json/BILLSTATUS on 2026-12-03: a folder entry per Congress, a folder named
+    "resources" and one file. Only the three keys recorded that day are given. A Congress
+    folder or type folder that does not exist answers 404.
+    """
+
+    def __init__(self, *fakes):
+        self.congresses = {fake.congress: fake for fake in fakes}
+        self.calls = []
+        self.headers = []
+
+    def add(self, fake):
+        self.congresses[fake.congress] = fake
+
+    def clear(self):
+        self.calls.clear()
+        self.headers.clear()
+        for fake in self.congresses.values():
+            fake.calls.clear()
+
+    def top_listing(self):
+        # Not in GovInfo's order (newest first), so the order served cannot stand in for the numbers.
+        entries = [{"justFileName": "resources", "folder": True, "displayLabel": "Resources"}]
+        entries += [
+            {"justFileName": str(n), "folder": True, "displayLabel": f"{n}th Congress"}
+            for n in sorted(self.congresses)
+        ]
+        entries.append({"justFileName": "BILLSTATUS-DCTM-vs-BULKDATA", "folder": False,
+                        "displayLabel": "BILLSTATUS-DCTM-vs-BULKDATA"})
+        return json.dumps({"files": entries}).encode("utf-8")
+
+    def get(self, url, *args, **kwargs):
+        self.calls.append(url)
+        self.headers.append(kwargs.get("headers") or (args[0] if args else None) or {})
+        if url.rstrip("/") == TOP_LISTING:
+            return FakeResponse(self.top_listing())
+        m = re.match(r"https://www\.govinfo\.gov/bulkdata/(?:json/)?BILLSTATUS/(\d+)/(\w+)", url)
+        fake = self.congresses.get(int(m.group(1))) if m else None
+        if fake is None or m.group(2) not in fake.files:
+            raise not_found(url)
+        return fake.get(url, *args, **kwargs)
+
+    def zips_requested(self):
+        return [u for u in self.calls if u.endswith(".zip")]
+
+
+SOMEBODY = person("J000299", "Rep. Johnson, Mike [R-LA-4]", "R", "LA")
+SOMEBODY_ELSE = person("S001217", "Sen. Scott, Rick [R-FL]", "R", "FL")
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch, clock):
+    """GovInfo with three Congresses: the 119th holds the eight real files, the 118th and 117th two bills each."""
+    fakes = [FakeGovInfo(119)]
+    for name in REAL_FILES:
+        fakes[0].put(fixture_bytes(name))
+    for congress in (118, 117):
+        fake = FakeGovInfo(congress)
+        fake.put(make_bill("hr", 1, sponsor=SOMEBODY, congress=congress, introduced="2023-01-09"))
+        fake.put(make_bill("s", 1, sponsor=SOMEBODY_ELSE, congress=congress, introduced="2023-01-10"))
+        fakes.append(fake)
+    fake_site = FakeGovInfoSite(*fakes)
+    monkeypatch.setattr(cs, "govinfo_get", fake_site.get)
+    monkeypatch.setattr(cs, "CONGRESS_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(cs, "GOVINFO_RAW_DIR", str(tmp_path / "raw"))
+    monkeypatch.setattr(cs, "GOVINFO_REQUEST_DELAY", 0)
+    return fake_site
+
+
+def new_congress(site, gap):
+    """The 120th as it may look in its first days: one House bill, and one type GovInfo does not serve in full."""
+    fake = FakeGovInfo(120)
+    fake.put(make_bill("hr", 1, sponsor=SOMEBODY, congress=120, introduced="2027-01-05"))
+    if gap == "a type folder is missing":
+        del fake.files["sjres"]
+    else:
+        fake.zipless.add("sjres")
+    site.add(fake)
+    return fake
+
+
+GAPS = ("a type folder is missing", "a type listing names no zip")
+
+
+class TestNewest:
+    def test_newest_congresses_are_the_highest_numbered_folders(self, site):
+        assert cs.newest_congresses(2) == [119, 118]
+
+        assert [u.rstrip("/") for u in site.calls] == [TOP_LISTING]
+        assert site.headers[0].get("Accept") == "application/json"
+        assert cs.newest_congresses(5) == [119, 118, 117]
+
+    def test_the_two_newest_are_built_and_a_quiet_night_moves_both_check_times(self, site, clock):
+        import refresh_congress
+
+        assert refresh_congress.main(["--newest", "2"]) == 0
+
+        # One listing of Congresses, then four listings and four zips for each of the two.
+        assert len(site.calls) == 17
+        assert site.calls[0].rstrip("/") == TOP_LISTING
+        assert not any("/117/" in u for u in site.calls)
+        assert (stored(119)["summary"]["total_bills"], stored(118)["summary"]["total_bills"]) == (8, 2)
+        assert not os.path.exists(cs.congress_cache_path(117))
+
+        built = {n: stored(n)["generated_at"] for n in (119, 118)}
+        site.clear()
+        clock["now"] += timedelta(days=1)
+
+        assert refresh_congress.main(["--newest", "2"]) == 0
+
+        assert site.zips_requested() == []
+        assert len(site.calls) == 9
+        for n in (119, 118):
+            assert as_time(stored(n)["verification"]["verified_at"]) == clock["now"]
+            assert stored(n)["generated_at"] == built[n]
+
+    @pytest.mark.parametrize("gap", GAPS)
+    def test_a_new_congress_govinfo_does_not_yet_serve_in_full_is_skipped(self, site, gap, clock, capsys):
+        # Early January 2027: the 120th has a folder and bills, but not yet all four types.
+        # That is not a failure of the nightly job, and the 119th must still be refreshed.
+        import refresh_congress
+
+        new = new_congress(site, gap)
+
+        assert refresh_congress.main(["--newest", "2"]) == 0
+
+        assert not os.path.exists(cs.congress_cache_path(120))
+        assert new.zips_requested() == []
+        assert "120" in capsys.readouterr().out
+        assert stored(119)["summary"]["total_bills"] == 8
+        assert as_time(stored(119)["verification"]["verified_at"]) == clock["now"]
+        # The two newest GovInfo lists are the 120th and 119th; the 118th is not part of this run.
+        assert not os.path.exists(cs.congress_cache_path(118))
+
+    @pytest.mark.parametrize("gap", GAPS)
+    def test_asked_for_by_number_a_congress_that_is_not_ready_is_an_error(self, site, gap):
+        import refresh_congress
+
+        new = new_congress(site, gap)
+
+        assert issubclass(cs.CongressNotReady, cs.CongressBuildError)
+        with pytest.raises(cs.CongressNotReady):
+            cs.build_congress_stats(120)
+        assert refresh_congress.main(["--congress", "120"]) == 1
+        assert not os.path.exists(cs.congress_cache_path(120))
+        assert new.zips_requested() == []
+
+    def test_a_congress_that_fails_its_check_does_not_stop_the_other(self, site, clock):
+        import refresh_congress
+
+        assert refresh_congress.main(["--newest", "2"]) == 0
+        before = fingerprint(119)
+        clock["now"] += timedelta(days=1)
+        # The 119th, the first of the two, now fails: its listing names a file its new zip does not hold.
+        site.congresses[119].put(make_bill("hr", 9001, sponsor=SOMEBODY), stamp="02-Dec-2026 23:05")
+        site.congresses[119].left_out_of_zip.add("BILLSTATUS-119hr9001.xml")
+        # The 118th has a new bill.
+        site.congresses[118].put(make_bill("s", 2, sponsor=SOMEBODY_ELSE, congress=118), stamp="02-Dec-2026 23:05")
+
+        assert refresh_congress.main(["--newest", "2"]) == 1
+
+        assert fingerprint(119) == before
+        assert stored(118)["summary"]["total_bills"] == 3
+        assert as_time(stored(118)["verification"]["verified_at"]) == clock["now"]
+
+    def test_a_congress_with_a_stats_file_whose_folder_is_gone_is_an_error_not_a_skip(self, site, clock):
+        # Only a Congress never built may be skipped. If GovInfo stops serving one the site lists,
+        # the job must fail where Devin can see it, not go quiet.
+        import refresh_congress
+
+        assert refresh_congress.main(["--newest", "2"]) == 0
+        before = fingerprint(119)
+        clock["now"] += timedelta(days=1)
+        del site.congresses[119].files["sjres"]
+
+        with pytest.raises(Exception) as caught:
+            cs.build_congress_stats(119)
+        assert not isinstance(caught.value, cs.CongressNotReady)
+        assert refresh_congress.main(["--newest", "2"]) == 1
+        assert fingerprint(119) == before
+        assert as_time(stored(118)["verification"]["verified_at"]) == clock["now"]
+
+    def test_a_listing_that_names_no_congress_is_an_error_not_a_quiet_night(self, site):
+        # If GovInfo changes the shape of its listing, the job must fail where Devin can see it,
+        # not finish green having checked nothing.
+        import refresh_congress
+
+        site.congresses.clear()
+
+        assert refresh_congress.main(["--newest", "2"]) == 1
+
+    @pytest.mark.parametrize("argv", [
+        [],
+        ["--congress", "119", "--newest", "2"],
+        ["--newest", "2", "--offline"],
+    ])
+    def test_a_wrong_command_line_requests_nothing(self, site, argv):
+        import refresh_congress
+
+        with pytest.raises(SystemExit) as stop:
+            refresh_congress.main(argv)
+
+        assert stop.value.code == 2
+        assert site.calls == []
 
 
 # =======================

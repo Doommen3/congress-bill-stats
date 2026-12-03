@@ -43,6 +43,10 @@ class CongressBuildError(RuntimeError):
     """A build check failed, or the kept files cannot support the build. Nothing was written."""
 
 
+class CongressNotReady(CongressBuildError):
+    """A Congress with no stats file yet that GovInfo does not serve in full: a type folder or its zip is missing (D-061)."""
+
+
 def _now() -> datetime:
     """Every timestamp this module writes comes from here (tests move it)."""
     return datetime.now(timezone.utc)
@@ -81,6 +85,19 @@ def govinfo_get(url: str, headers=None, timeout=(15, 120)) -> requests.Response:
             _govinfo_last_response_at = time.monotonic()
     resp.raise_for_status()
     return resp
+
+
+def newest_congresses(count: int) -> list:
+    """The `count` highest-numbered Congresses GovInfo's BILLSTATUS folder lists, newest first (D-047, D-061)."""
+    listing = json.loads(govinfo_get(f"{GOVINFO_BULK}/json/BILLSTATUS", headers={"Accept": "application/json"}).content)
+    numbers = [
+        int(e["justFileName"]) for e in listing.get("files", [])
+        if e.get("folder") and (e.get("justFileName") or "").isdigit()
+    ]
+    if not numbers:
+        # A listing that names no Congress means GovInfo changed its shape; checking nothing is not a success.
+        raise CongressBuildError("GovInfo's BILLSTATUS listing names no Congress folder")
+    return sorted(numbers, reverse=True)[:count]
 
 
 # =======================
@@ -394,14 +411,26 @@ def build_congress_stats(congress: int, offline: bool = False) -> dict:
         verified_at = stamps["listings_read_at"]
     else:
         verified_at = _iso(_now())
-        raw_listings = {
-            bill_type: govinfo_get(
-                f"{GOVINFO_BULK}/json/BILLSTATUS/{congress}/{bill_type}", headers={"Accept": "application/json"}
-            ).content
-            for bill_type in COUNTED_TYPES
-        }
+        raw_listings = {}
+        for bill_type in COUNTED_TYPES:
+            try:
+                raw_listings[bill_type] = govinfo_get(
+                    f"{GOVINFO_BULK}/json/BILLSTATUS/{congress}/{bill_type}", headers={"Accept": "application/json"}
+                ).content
+            except requests.exceptions.HTTPError as e:
+                # A new Congress whose type folder GovInfo has not made yet is not ready; for one
+                # already built the 404 stays an error (D-061).
+                if previous is None and e.response is not None and e.response.status_code == 404:
+                    raise CongressNotReady(f"GovInfo has no {bill_type} folder for Congress {congress} yet") from e
+                raise
     listings = {bill_type: json.loads(raw) for bill_type, raw in raw_listings.items()}
-    zip_entries = {bill_type: _zip_entry(listings[bill_type], congress, bill_type) for bill_type in COUNTED_TYPES}
+    try:
+        zip_entries = {bill_type: _zip_entry(listings[bill_type], congress, bill_type) for bill_type in COUNTED_TYPES}
+    except CongressBuildError as e:
+        # Likewise a new Congress whose listing names no zip yet (D-061).
+        if offline or previous is not None:
+            raise
+        raise CongressNotReady(str(e)) from e
     zip_stamps = {bill_type: entry.get("formattedLastModifiedTime") for bill_type, entry in zip_entries.items()}
 
     if not offline:
