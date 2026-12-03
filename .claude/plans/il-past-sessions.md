@@ -266,6 +266,6 @@ The rows as recorded are in `docs/decisions.md`; that file governs if the two di
 | 102nd (2021-2022) | done: pushed to `main` 2026-12-03 (D-082) | 10,123 bills, 1,144 Public Acts, 191 rows (14 former), 0 unmatched; report `docs/il-102-load-report.md` | `f888756b` on `feat/il-102-session` |
 | Pace fix (D-077 to D-079), made during the 102nd round at Devin's instruction | done 2026-12-03, `8fc60966`. Measured: 132 per 10 s on average, 135 at most | The 102nd load ran at about 50 requests per 10 s, a third of the 140 Devin set. A past-session load must reach 140 per 10 s and not exceed it | |
 | 101st (2019-2020) | done: pushed to `main` 2026-12-03 (D-085) | 9,913 bills, 673 Public Acts, 198 rows (22 former), 0 unmatched; 132 requests per 10 s, 135 at most; report `docs/il-101-load-report.md` | on `feat/il-101-session` |
-| 100th (2017-2018) | built and checked 2026-12-03; waits at Gate B (push) | 9,649 bills, 1,190 Public Acts, 202 rows (27 former), 0 unmatched; 132 requests per 10 s, 135 at most; report `docs/il-100-load-report.md` | on `feat/il-100-session` |
-| 99th (2015-2016) | waits at Gate A; needs code first (`SESSION_YEARS`; file and Public Act naming to be read from its listing) | member files held in `data/ilga/99/` | |
+| 100th (2017-2018) | done: pushed to `main` 2026-12-03 (D-089) | 9,649 bills, 1,190 Public Acts, 202 rows (27 former), 0 unmatched; 132 requests per 10 s, 135 at most; report `docs/il-100-load-report.md` | on `feat/il-100-session` |
+| 99th (2015-2016) | Gate A passed 2026-12-03 (D-090); round in progress on `feat/il-99-session`; needs code first (`SESSION_YEARS`; file and Public Act naming to be read from its listing) | member files held in `data/ilga/99/` | |
 | 98th (2013-2014) | not started | | |
