@@ -252,8 +252,8 @@ The rows as recorded are in `docs/decisions.md`; that file governs if the two di
 
 | Step | Status | Evidence | Commit |
 |---|---|---|---|
-| Part A: setup | done 2026-12-03, on the branch, not pushed | Suite: 206 passed, 2 skipped. The 103rd rebuilt offline into a scratch database: 9,926 bills, 1,082 laws, 0 unmatched, equal to the committed stats file. Held 102nd member files: 118 and 59 members, each with a first and last name. Committed database and stats files unchanged. Reviewer: nothing blocking | the first commit on `feat/il-past-sessions` after `c3ba4fdc` |
-| 102nd (2021-2022) | waits at Gate A | 10,123 HB and SB files listed at ILGA on 2026-12-03 | |
+| Part A: setup | done 2026-12-03 | Suite: 206 passed, 2 skipped. The 103rd rebuilt offline into a scratch database: 9,926 bills, 1,082 laws, 0 unmatched, equal to the committed stats file. Held 102nd member files: 118 and 59 members, each with a first and last name. Committed database and stats files unchanged. Reviewer: nothing blocking | `0bb4cdf3`, pushed to `main` 2026-12-03 (D-076) |
+| 102nd (2021-2022) | Gate A passed 2026-12-03 (D-075); round in progress on `feat/il-102-session` | 10,123 HB and SB files listed at ILGA on 2026-12-03 | |
 | 101st (2019-2020) | not started | | |
 | 100th (2017-2018) | not started | | |
 | 99th (2015-2016) | not started | | |
