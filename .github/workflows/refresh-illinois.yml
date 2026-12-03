@@ -1,0 +1,56 @@
+name: Refresh Illinois data
+
+# Nightly: fetch the Illinois bill files that changed at ilga.gov, update the
+# database and stats file, and commit them to main if anything changed.
+# The site serves these committed files, so the host redeploys on that commit.
+#
+# Runs only on the schedule below or when started by hand from the Actions tab.
+# It never runs on push or pull request.
+
+on:
+  schedule:
+    # 09:17 UTC = 3:17 AM Central (4:17 AM in summer). ILGA regenerates its
+    # bill files around 11:20 PM Central.
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-illinois
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    # ILGA's robots.txt asks for 10 seconds between requests. A normal night is
+    # a few dozen files; the per-run cap of 1,500 files takes about 4.2 hours.
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Refresh Illinois data
+        run: python backend/refresh_illinois.py
+
+      - name: Commit and push if the data changed
+        run: |
+          git add backend/congress_stats.db cache/illinois/
+          if git diff --cached --quiet; then
+            echo "No Illinois changes tonight."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh Illinois data"
+          git pull --rebase
+          git push

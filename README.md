@@ -108,7 +108,7 @@ Common environment variables (see `backend/.env.example`):
 
 Illinois data comes from ILGA's public files at `https://ilga.gov/ftp`: the member lists (`Members/104HouseMembers.xml`, `104SenateMembers.xml`) and one Bill Status XML file per House and Senate bill. Sponsors are read from each file's own sponsor line, which ILGA keeps current: the first name is the chief sponsor, a name after `-` is a chief co-sponsor, and a name after `,` or `and` is a co-sponsor. Sponsors in the second chamber (ILGA's alternate sponsors) are stored but not counted, scored or graphed.
 
-Members who leave during a session keep their bills and appear in the table marked "(former)". The refresh detects departures itself from the stored roster. `backend/il_roster_overrides.json` covers what it cannot: `former_members` for members who left before the data was first stored, and `aliases` mapping a name ILGA used on older bills to the member's current name. An alias reaches already stored bills only after a `--full` run.
+Members who leave during a session keep their bills and appear in the table marked "(former)". The refresh detects departures itself: a stored member whose seat (chamber and district) is no longer held by someone matching their name becomes a former member, while a member ILGA merely respells stays the same person. `backend/il_roster_overrides.json` covers what it cannot: `former_members` for members who left before the data was first stored, and `aliases` mapping a name ILGA used on older bills to the member's current name. An alias reaches already stored bills only after a `--full` run.
 
 Refresh from the repo root:
 
@@ -131,6 +131,8 @@ Each run fetches only the bill files whose timestamp in ILGA's directory listing
 | `DATABASE_PATH` | `backend/congress_stats.db` | SQLite database |
 
 The defaults are slow on purpose: ILGA's `robots.txt` asks for a 10-second crawl delay. A full fetch of the roughly 10,000 bill files in a session therefore takes about 7 nightly runs at the default cap; later runs fetch only what changed.
+
+**Nightly refresh.** `.github/workflows/refresh-illinois.yml` runs `backend/refresh_illinois.py` on GitHub Actions every night at 09:17 UTC. When the data changed, it commits `backend/congress_stats.db` and `cache/illinois/` to `main`; on a night with no change it commits nothing. The deployed site serves those committed files, so it shows the new data once the host redeploys from `main`. The workflow runs only on its schedule or when started by hand from the Actions tab, never on push or pull request. A failed run (ILGA unreachable, certificate error, empty member list) fails the job and leaves the data as it was. GitHub disables scheduled workflows in a public repository after 60 days without repository activity; re-enable it from the Actions tab if that happens.
 
 ilga.gov does not send its intermediate certificate, so the refresh trusts certifi's root certificates plus the intermediate stored in `backend/certs/ilga_intermediates.pem`. If ILGA changes its certificate chain, the refresh fails with a certificate error. Replace the PEM with the new intermediate and check it with the `openssl verify` command in the file's header. Never turn certificate verification off.
 
