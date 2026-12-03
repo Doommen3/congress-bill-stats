@@ -478,6 +478,7 @@ class TestSessionHelpers:
         assert get_session_years(104) == "2025-2026"
         assert get_session_years(103) == "2023-2024"
         assert get_session_years(102) == "2021-2022"
+        assert get_session_years(98) == "2013-2014"
 
     def test_unknown_session_years(self):
         """Test unknown session returns session number."""

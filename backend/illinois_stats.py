@@ -62,6 +62,7 @@ SESSION_YEARS = {
     101: "2019-2020",
     100: "2017-2018",
     99: "2015-2016",
+    98: "2013-2014",
 }
 
 # Public Act detection regex - matches "Public Act . . . . . . . . . 103-0324", and
