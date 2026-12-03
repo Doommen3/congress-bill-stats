@@ -236,7 +236,7 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Links: `docs/congress-pipeline-report.md` ("Known limits")
 
 ### B-17 Past Illinois General Assemblies are retrieved one at a time, at the pace Devin set
-- Status: In progress
+- Status: In review (the 102nd to the 98th are loaded and pushed, D-097; waiting for Devin's OK to call it done)
 - Tier: 2
 - Priority: 15
 - Why: "I want to plan and set up a process that retrieves data for the past ILGA sessions following the rules. Lets go one year at a time, and always ask me before starting a new year." (from todo_backlog_inbox/triaged/2026-12-02-congress_todo_120226_02, line 3)
