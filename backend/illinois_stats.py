@@ -1084,31 +1084,43 @@ def _build_roster(
 ) -> List[Dict[str, Any]]:
     """
     Current members plus former members: those seeded in the overrides file, and any
-    stored legislator whose chamber and name (after alias mapping) is not in the current
-    roster, keeping the stored party and district. A current member wins over a former
-    entry with the same chamber and name. Former ids are {session}-{chamber}-former-{slug}.
+    stored legislator (former or not) who no longer holds a seat, keeping the stored
+    party and district. A seeded entry wins over a stored one with the same chamber and
+    name. Former ids are {session}-{chamber}-former-{slug}.
+
+    "Still a current member" is decided by seat, not spelling (ILGA respells sitting
+    members, e.g. "Dan Ugaste" -> "Daniel J. Ugaste"): the name, after alias mapping,
+    matched within its chamber against the current roster must resolve to a member in
+    the same district.
     """
-    def key(member: Dict[str, Any]) -> Tuple[str, str]:
-        return member["chamber"], normalize_name(_alias(member["name"], aliases))
+    current_matcher = ILNameMatcher(current)
+
+    def holds_seat(member: Dict[str, Any]) -> bool:
+        match = current_matcher.match(_alias(member["name"], aliases), member["chamber"])
+        return match is not None and match["district"] == member["district"]
 
     roster = [dict(m, is_former=False) for m in current]
-    taken = {key(m) for m in current}
+    stored_former_ids = {m["member_id"] for m in stored if m.get("is_former")}
 
     seeded = []
     for m in seeded_former:
         parts = SUFFIX_PATTERN.sub("", m["name"].strip()).split()
         seeded.append(dict(m, first_name=parts[0], last_name=parts[-1], title=None))
 
+    taken = set()  # (chamber, name) of former entries already added
     for m in seeded + stored:
-        if key(m) in taken:
+        key = (m["chamber"], normalize_name(_alias(m["name"], aliases)))
+        if key in taken or holds_seat(m):
             continue
-        taken.add(key(m))
+        taken.add(key)
         former = {field: m.get(field) for field in ROSTER_FIELDS}
         former.update(
             member_id=f"{ga_session}-{m['chamber']}-former-{_slug(m['name'])}",
             ga_session=ga_session,
             is_former=True,
         )
+        if former["member_id"] not in stored_former_ids:
+            print(f"[il_build] Now former: {m['name']} ({m['chamber']} {m['district']})", flush=True)
         roster.append(former)
     return roster
 

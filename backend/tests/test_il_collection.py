@@ -482,6 +482,32 @@ class TestRoster:
         assert ilga.bill_fetches() == []
         assert fingerprints() == before
 
+    def test_respelled_name_of_a_sitting_member_is_not_a_departure(self, ilga):
+        # ILGA listed "Dan Ugaste" in May 2026 and "Daniel J. Ugaste" in December, same seat.
+        run_refresh(ilga)
+        ilga.house = [("Alice B. Adams", "D", 1), ("Robert Brown", "R", 2), ("Carol Clark", "D", 3)]
+
+        stats = run_refresh(ilga)
+
+        assert ilga.bill_fetches() == []
+        assert [r["sponsorName"] for r in stats["rows"] if r["former"]] == []
+        assert len(stats["rows"]) == 5
+        alice, bob = row(stats, "Alice B. Adams"), row(stats, "Robert Brown")
+        assert (alice["primary_sponsor_total"], alice["enacted_total"]) == (1, 1)
+        assert (bob["primary_sponsor_total"], bob["co_sponsor_total"]) == (1, 1)
+
+    def test_same_surname_in_another_seat_is_still_a_departure(self, ilga):
+        run_refresh(ilga)
+        # Alice Adams leaves district 1; an unrelated Adams now holds district 3.
+        ilga.house = [("Dana Drew", "D", 1), ("Bob Brown", "R", 2), ("Amy Adams", "R", 3)]
+
+        stats = run_refresh(ilga)
+
+        alice, amy = row(stats, "Alice Adams"), row(stats, "Amy Adams")
+        assert alice["former"] is True and alice["primary_sponsor_total"] == 1
+        assert amy["former"] is False and amy["primary_sponsor_total"] == 0
+        assert row(stats, "Carol Clark")["former"] is True
+
     def test_roster_change_alone_updates_the_stats(self, ilga):
         run_refresh(ilga)
         ilga.house = [("Dana Drew", "D", 1), ("Bob Brown", "R", 2), ("Carol Clark", "D", 3)]

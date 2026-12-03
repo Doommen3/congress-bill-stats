@@ -89,12 +89,17 @@ co-sponsors and C is a chief co-sponsor. Keep ILGA's order.
    listing row looks like
    ` 2/18/2025 11:22 PM         1568 <A HREF="/ftp/.../10400HB0001.xml">10400HB0001.xml</A><br>`.
 3. Roster = current members plus former members. Former members are (a) the
-   session's `former_members` in the overrides file and (b) any stored,
-   non-former legislator whose chamber and name (after alias mapping) is no
-   longer in the current roster; (b) keeps the stored party and district.
-   Former ids are `{session}-{chamber}-former-{slug of name}`; current ids stay
-   `{session}-{chamber}-{district}`. A current member wins over a former entry
-   with the same chamber and name.
+   session's `former_members` in the overrides file and (b) any stored
+   legislator, former or not, who is no longer a current member; (b) keeps the
+   stored party and district, and (a) wins over (b) for the same chamber and
+   name. "Still a current member" is decided by seat, not spelling: the stored
+   name (after alias mapping), matched within its chamber against the current
+   roster by the normal matcher (exact, first + last, unique last name), must
+   resolve to a member in the same district. ILGA respells sitting members
+   ("Dan Ugaste" became "Daniel J. Ugaste" between May and December 2026), and
+   that is not a departure. Log each member newly marked former. Former ids
+   are `{session}-{chamber}-former-{slug of name}`; current ids stay
+   `{session}-{chamber}-{district}`.
 4. Bills to fetch: listed files whose timestamp differs from the stored
    `source_modified`, plus files not stored; sorted; at most
    `IL_MAX_FETCH_PER_RUN`. `incremental=False` treats every stored bill as
