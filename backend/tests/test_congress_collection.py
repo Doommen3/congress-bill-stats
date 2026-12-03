@@ -25,6 +25,19 @@ tests that name them:
             Law 119-120. Congress.gov (read 2026-12-03) gives that law to S. 766
             and lists no law for H.R. 766: an error in GovInfo's file (D-053)
   hr3377    Private Law 119-1
+
+Five more are from GovInfo's zips of 2026-12-03 for older Congresses, each the
+first of its kind met when the 108th to 118th were loaded (TestOlderCongresses):
+
+  113hr4200   still in GovInfo's 1.0.0 layout (<billType>, <billNumber>); a
+              sponsor and 9 cosponsors
+  117hr9      "Reserved for the Speaker.", 1.0.0 layout, no sponsor
+  110hjres43  Public Law 110-91; the file names no sponsor (its actions say the
+              resolution "is considered passed House" under a budget resolution)
+  115hr228    Public Law 115-93: a <laws> entry and "Signed by President."
+              twice, but no "Became Public Law No:" action (D-056)
+  110s2499    Public Law 110-173, and a second <laws> entry for Public Law
+              108-173, which no action in the file mentions (D-057)
 """
 import hashlib
 import io
@@ -66,8 +79,8 @@ def fixture_bytes(name):
         return f.read()
 
 
-def parse_fixture(name):
-    return cs.parse_bill_status(fixture_bytes(f"BILLSTATUS-119{name}.xml"))
+def parse_fixture(name, congress=119):
+    return cs.parse_bill_status(fixture_bytes(f"BILLSTATUS-{congress}{name}.xml"))
 
 
 def ids(people):
@@ -266,11 +279,15 @@ class FakeGovInfo:
         self.left_out_of_zip = set()
         self.calls = []
 
-    def put(self, raw, stamp=None):
-        """Add or replace a bill file; its type's zip gets the new timestamp."""
-        number = re.search(rb"<number>(\d+)</number>", raw).group(1).decode()
-        bill_type = re.search(rb"<type>(\w+)</type>", raw).group(1).decode().lower()
-        self.files[bill_type][f"BILLSTATUS-{self.congress}{bill_type}{number}.xml"] = raw
+    def put(self, raw, stamp=None, name=None):
+        """Add or replace a bill file; its type's zip gets the new timestamp. name: a real file's own name."""
+        if name:
+            bill_type = re.fullmatch(rf"BILLSTATUS-{self.congress}([a-z]+)\d+\.xml", name).group(1)
+        else:
+            number = re.search(rb"<number>(\d+)</number>", raw).group(1).decode()
+            bill_type = re.search(rb"<type>(\w+)</type>", raw).group(1).decode().lower()
+            name = f"BILLSTATUS-{self.congress}{bill_type}{number}.xml"
+        self.files[bill_type][name] = raw
         if stamp:
             self.zip_stamps[bill_type] = stamp
 
@@ -400,6 +417,7 @@ class TestBuild:
         assert summary["total_bills"] == 8
         assert summary["bills_without_sponsor"] == 0
         assert (summary["total_laws"], summary["public_laws"], summary["private_laws"]) == (2, 2, 0)
+        assert summary["laws_without_sponsor"] == 0
         assert summary["total_legislators"] == 25
         assert len(rows) == 25
         for r in rows:
@@ -409,7 +427,7 @@ class TestBuild:
 
         # Acceptance 2 of the plan.
         assert sum(r["sponsored_total"] for r in rows) + summary["bills_without_sponsor"] == summary["total_bills"]
-        assert sum(r["enacted_total"] for r in rows) == summary["total_laws"]
+        assert sum(r["enacted_total"] for r in rows) + summary["laws_without_sponsor"] == summary["total_laws"]
         # 4 on hr4401, 3 on s201, 1 on s1356, 7 on s1383, 3 on hjres133, none on sjres59.
         assert sum(r["cosponsor_total"] for r in rows) == 18
         assert sum(r["original_cosponsor_total"] for r in rows) == 8
@@ -615,6 +633,133 @@ class TestBuild:
         assert (by_chamber["house"]["sponsored_total"], by_chamber["senate"]["sponsored_total"]) == (1, 1)
         assert len(stats["rows"]) == 27
         assert stats["summary"]["total_legislators"] == 26   # people, not rows
+
+
+# =======================
+# Older Congresses (real files from GovInfo's zips of 2026-12-03)
+# =======================
+def fake_congress(congress, names, monkeypatch, tmp_path):
+    """A fake GovInfo for one older Congress holding the named real files, wired as the govinfo fixture is."""
+    fake = FakeGovInfo(congress)
+    for name in names:
+        fake.put(fixture_bytes(f"BILLSTATUS-{name}.xml"), name=f"BILLSTATUS-{name}.xml")
+    monkeypatch.setattr(cs, "govinfo_get", fake.get)
+    monkeypatch.setattr(cs, "CONGRESS_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(cs, "GOVINFO_RAW_DIR", str(tmp_path / "raw"))
+    monkeypatch.setattr(cs, "GOVINFO_REQUEST_DELAY", 0)
+    return fake
+
+
+class TestOlderCongresses:
+    def test_a_file_in_the_old_layout_reads_like_any_other(self):
+        # D-058: 13 files of the 113th, 115th and 117th still say <billType>HR</billType> and <billNumber>.
+        bill = parse_fixture("hr4200", congress=113)
+        assert (bill["congress"], bill["type"], bill["number"]) == (113, "hr", 4200)
+        assert bill["introduced_date"] == "2014-03-11"
+        sponsor = bill["sponsor"]
+        assert (sponsor["bioguide_id"], sponsor["name"]) == ("L000569", "Rep. Luetkemeyer, Blaine [R-MO-3]")
+        assert (sponsor["party"], sponsor["state"], sponsor["by_request"]) == ("R", "MO", False)
+        assert ids(bill["cosponsors"]) == [
+            "P000594", "M000087", "M001156", "H001047", "M001160", "M001191", "R000598", "F000454", "S001190",
+        ]
+        assert not any(c["original"] for c in bill["cosponsors"])
+        assert bill["laws"] == [] and bill["laws_set_aside"] == []
+
+    def test_a_reserved_number_in_the_old_layout_has_no_sponsor(self):
+        # "Reserved for the Speaker.": an empty <sponsors/> element.
+        bill = parse_fixture("hr9", congress=117)
+        assert (bill["congress"], bill["type"], bill["number"]) == (117, "hr", 9)
+        assert bill["sponsor"] is None
+        assert bill["cosponsors"] == [] and bill["laws"] == []
+
+    def test_a_measure_with_no_sponsor_can_be_a_law(self):
+        # The file has no <sponsors> element at all, and both halves of the evidence for Public Law 110-91.
+        bill = parse_fixture("hjres43", congress=110)
+        assert (bill["congress"], bill["type"], bill["number"]) == (110, "hjres", 43)
+        assert bill["sponsor"] is None
+        assert bill["laws"] == [{"type": "Public Law", "number": "110-91", "date": "2007-09-29"}]
+        assert bill["laws_set_aside"] == []
+
+    def test_signing_stands_in_when_the_file_has_no_became_law_action(self):
+        # D-056: 112 public laws of the 115th are recorded this way. The date is the signing date.
+        bill = parse_fixture("hr228", congress=115)
+        assert bill["laws"] == [{"type": "Public Law", "number": "115-93", "date": "2017-12-18"}]
+        assert bill["laws_set_aside"] == []
+
+    def test_signing_does_not_stand_in_for_a_law_number_of_another_congress(self):
+        raw = make_bill("hr", 9000, sponsor=person("S000001", "Rep. Stone, Sam [D-OH-1]", "D", "OH"),
+                        law=("Public Law", "118-98", "2026-11-30"))
+        raw = raw.replace(b"Became Public Law No: 118-98.", b"Signed by President.")
+        assert b"Became Public Law" not in raw and raw.count(b"Signed by President.") == 2
+        bill = cs.parse_bill_status(raw)
+        assert bill["laws"] == []
+        assert bill["laws_set_aside"] == [{"type": "Public Law", "number": "118-98"}]
+
+    def test_signing_does_not_stand_in_when_the_file_has_a_became_law_action(self):
+        # The action names 119-98. A second entry for 119-97 has only the signing behind it: set aside.
+        raw = make_bill("hr", 9000, sponsor=person("S000001", "Rep. Stone, Sam [D-OH-1]", "D", "OH"),
+                        law=("Public Law", "119-98", "2026-11-30"))
+        raw = raw.replace(b"</laws>", b"<item><type>Public Law</type><number>119-97</number></item></laws>")
+        raw = raw.replace(
+            b"<actions>",
+            b"<actions><item><actionDate>2026-11-30</actionDate><text>Signed by President.</text><type>President</type></item>",
+        )
+        bill = cs.parse_bill_status(raw)
+        assert bill["laws"] == [{"type": "Public Law", "number": "119-98", "date": "2026-11-30"}]
+        assert bill["laws_set_aside"] == [{"type": "Public Law", "number": "119-97"}]
+
+    def test_a_second_law_entry_numbered_for_another_congress_is_set_aside(self):
+        bill = parse_fixture("s2499", congress=110)
+        assert bill["sponsor"]["bioguide_id"] == "B000243"
+        assert ids(bill["cosponsors"]) == ["G000386"]
+        assert bill["laws"] == [{"type": "Public Law", "number": "110-173", "date": "2007-12-29"}]
+        assert bill["laws_set_aside"] == [{"type": "Public Law", "number": "108-173"}]
+
+    def test_build_counts_a_law_with_no_sponsor_on_nobodys_row(self, monkeypatch, tmp_path, clock):
+        fake_congress(110, ("110hjres43", "110s2499"), monkeypatch, tmp_path)
+
+        stats = cs.build_congress_stats(110)
+        summary, rows = stats["summary"], stats["rows"]
+
+        assert (summary["total_bills"], summary["bills_without_sponsor"]) == (2, 1)
+        assert (summary["total_laws"], summary["public_laws"], summary["private_laws"]) == (2, 2, 0)
+        # D-055: the law with no sponsor is counted, and the totals still add up.
+        assert summary["laws_without_sponsor"] == 1
+        assert sum(r["enacted_total"] for r in rows) == 1
+        assert sum(r["enacted_total"] for r in rows) + summary["laws_without_sponsor"] == summary["total_laws"]
+        baucus = row(stats, "B000243")
+        assert (baucus["sponsored_total"], baucus["enacted_total"], baucus["public_law_count"]) == (1, 1, 1)
+        assert summary["total_legislators"] == 2
+        # D-057: Public Law 108-173 cannot be a law of the 110th. It is on the record and fails nothing.
+        assert stats["verification"]["laws_set_aside"] == [
+            {"bill": "s2499", "type": "Public Law", "number": "108-173"}
+        ]
+        assert all(stats["verification"]["checks"].values())
+        assert stored(110) == stats
+
+    def test_build_reads_a_file_in_the_old_layout(self, monkeypatch, tmp_path, clock):
+        fake_congress(113, ("113hr4200",), monkeypatch, tmp_path)
+
+        stats = cs.build_congress_stats(113)
+
+        assert stats["congress"] == 113
+        assert (stats["summary"]["total_bills"], stats["summary"]["bills_without_sponsor"]) == (1, 0)
+        sponsor = row(stats, "L000569")
+        assert (sponsor["chamber"].lower(), sponsor["sponsored_total"], sponsor["cosponsor_total"]) == ("house", 1, 0)
+        assert sum(r["cosponsor_total"] for r in stats["rows"]) == 9
+        assert stats["summary"]["total_legislators"] == 10
+        check = stats["verification"]["types"]["hr"]
+        assert (check["listed"], check["parsed"]) == (1, 1)
+
+    def test_build_counts_a_reserved_number_as_a_bill_without_a_sponsor(self, monkeypatch, tmp_path, clock):
+        fake_congress(117, ("117hr9",), monkeypatch, tmp_path)
+
+        stats = cs.build_congress_stats(117)
+
+        assert (stats["summary"]["total_bills"], stats["summary"]["bills_without_sponsor"]) == (1, 1)
+        assert stats["summary"]["laws_without_sponsor"] == 0
+        assert stats["rows"] == [] and stats["summary"]["total_legislators"] == 0
+        assert all(stats["verification"]["checks"].values())
 
 
 # =======================

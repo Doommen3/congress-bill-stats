@@ -1,6 +1,6 @@
 {
  "congress": 119,
- "generated_at": 1796266468,
+ "generated_at": 1796268755,
  "rows": [
   {
    "bioguideId": "A000055",
@@ -7779,6 +7779,7 @@
   "public_laws": 149,
   "private_laws": 2,
   "bills_without_sponsor": 0,
+  "laws_without_sponsor": 0,
   "total_legislators": 554
  },
  "verification": {

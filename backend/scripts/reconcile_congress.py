@@ -12,13 +12,18 @@ This script reads the same kept zips with a second, separately written reader
 
   Check 2, the evidence for each law. A measure counts as enacted only when its
   file says so twice: a <laws> entry and a "Became Public Law No: N-N" (or
-  Private) action with the same number (D-053). A law named by only one of the
-  two is set aside, not counted. That is accepted when another bill in the same
-  Congress confirms the law number (GovInfo's file for H.R. 766 of the 119th
-  names Public Law 119-120, which is S. 766), and fails the run when no bill
-  does, because a law may then be missing from the count. It also fails when
-  one law number is confirmed on two bills, when a law's actions carry different
-  dates, or when the parser's law date is not the action's date.
+  Private) action with the same number (D-053). Where a file has no "Became ...
+  Law No:" action at all, a "Signed by President." action stands in for it, for
+  a <laws> entry numbered for the bill's own Congress (D-056: 112 laws of the
+  115th are recorded that way). A law named by only one of the two is set
+  aside, not counted. That is accepted when another bill in the same Congress
+  confirms the law number (GovInfo's file for H.R. 766 of the 119th names
+  Public Law 119-120, which is S. 766) or when the number belongs to another
+  Congress and so cannot be one of this Congress's laws (D-057: S. 2499 of the
+  110th also names Public Law 108-173). It fails the run when neither holds,
+  because a law may then be missing from the count. It also fails when one law
+  number is confirmed on two bills, when a law's actions carry different dates,
+  or when the parser's law date is not the action's date.
 
   Check 3, totals:
     a. the bill files in each kept zip are exactly the ones GovInfo's listing
@@ -26,7 +31,7 @@ This script reads the same kept zips with a second, separately written reader
     b. the stats file agrees with a tally made from the second reader: every
        row, the summary, and the two identities
          sum(sponsored) + bills without a sponsor == total bills
-         sum(enacted) == total laws;
+         sum(enacted) + laws without a sponsor == total laws (D-055);
     c. with CONGRESS_API_KEY set, the bill count per type and the public and
        private law counts are compared with Congress.gov's pagination.count
        (6 requests). Without a key this is reported as not checked. The API is
@@ -55,6 +60,7 @@ BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(BACKEND)
 TYPES = ("hr", "s", "hjres", "sjres")
 BECAME = re.compile(r"Became (Public|Private) Law No:\s*(\d+-\d+)")
+SIGNED = re.compile(r"Signed by President\b")
 
 
 def kids(element, tag):
@@ -72,7 +78,9 @@ def read_bill(raw):
     """The second reader. Looks only at direct children of <bill>, by name."""
     root = ET.fromstring(raw)
     (bill,) = kids(root, "bill")
-    bill_type = text(bill, "type").lower()
+    # Files still in the 1.0.0 layout say <billType> and <billNumber> (D-058).
+    bill_type = (text(bill, "type") or text(bill, "billType")).lower()
+    congress = text(bill, "congress")
 
     sponsor = None
     for block in kids(bill, "sponsors"):
@@ -95,28 +103,39 @@ def read_bill(raw):
         for block in kids(bill, "laws") for item in kids(block, "item")
     )
     became = collections.defaultdict(set)   # (Public|Private, number) -> dates
+    signed = set()                          # dates of "Signed by President." actions
     for block in kids(bill, "actions"):
         for item in kids(block, "item"):
-            m = BECAME.search(text(item, "text"))
+            words = text(item, "text")
+            m = BECAME.search(words)
             if m:
                 became[(m.group(1), m.group(2))].add(text(item, "actionDate"))
+            elif SIGNED.match(words):
+                signed.add(text(item, "actionDate"))
 
     named = {(kind.split()[0], number): kind for kind, number in laws}   # from <laws>
     for kind, number in became:                                          # from the actions
         named.setdefault((kind, number), f"{kind} Law")
     both = {key for key in named if key in became and (named[key], key[1]) in laws}
+    dates = {key: became[key] for key in both}
+    if not became and signed:
+        # D-056: no "Became ... Law No:" action anywhere in the file; the signing is the second evidence.
+        for key in named:
+            if key[1].split("-")[0] == congress:
+                both.add(key)
+                dates[key] = signed
 
     return {
-        "congress": int(text(bill, "congress") or 0),
+        "congress": int(congress or 0),
         "type": bill_type,
-        "number": int(text(bill, "number") or 0),
+        "number": int(text(bill, "number") or text(bill, "billNumber") or 0),
         "chamber": "house" if bill_type.startswith("h") else "senate",
         "sponsor": sponsor,
         "cosponsors": active,
         "originals": original & active,
         "laws": sorted((named[key], key[1]) for key in both),                 # counted
         "set_aside": sorted((named[key], key[1]) for key in set(named) - both),  # one half of the evidence only
-        "became": dict(became),
+        "law_dates": dates,   # counted law -> the dates its second evidence carries
     }
 
 
@@ -149,12 +168,12 @@ def compare_with_parser(parsed, mine):
 def compare_law_evidence(parsed, mine):
     """Check 2 for one file (dates): a list of (problem, detail). The rest of check 2 needs every file."""
     problems = []
-    for (kind, number), dates in sorted(mine["became"].items()):
+    for (kind, number), dates in sorted(mine["law_dates"].items()):
         if len(dates) > 1:
             problems.append(("became_dates_differ", f"{number}: {sorted(dates)}"))
     for law in parsed.get("laws") or []:
         kind = (law.get("type") or "?").split()[0]
-        dates = mine["became"].get((kind, law.get("number")))
+        dates = mine["law_dates"].get((kind, law.get("number")))
         if not law.get("date"):
             problems.append(("law_without_date", str(law.get("number"))))
         elif dates and law["date"] not in dates:
@@ -200,6 +219,7 @@ def tally(bills):
             totals["private_laws"] += "Private" in kinds
         if bill["sponsor"] is None:
             totals["bills_without_sponsor"] += 1
+            totals["laws_without_sponsor"] += bool(kinds)
         else:
             row = members[(bill["sponsor"], bill["chamber"])]
             row["sponsored_total"] += 1
@@ -219,7 +239,8 @@ def compare_with_stats(stats, members, totals, per_type, set_aside):
     """Check 3b: a list of problem strings."""
     problems = []
     summary = stats.get("summary") or {}
-    for key in ("total_bills", "total_laws", "public_laws", "private_laws", "bills_without_sponsor"):
+    for key in ("total_bills", "total_laws", "public_laws", "private_laws", "bills_without_sponsor",
+                "laws_without_sponsor"):
         if summary.get(key) != totals[key]:
             problems.append(f"summary {key}: file {summary.get(key)} vs tally {totals[key]}")
     people = len({who for who, _ in members})
@@ -245,8 +266,8 @@ def compare_with_stats(stats, members, totals, per_type, set_aside):
     if sponsored + (summary.get("bills_without_sponsor") or 0) != summary.get("total_bills"):
         problems.append(f"sum(sponsored) {sponsored} + bills without a sponsor != total_bills {summary.get('total_bills')}")
     enacted = sum(r.get("enacted_total") or 0 for r in rows.values())
-    if enacted != summary.get("total_laws"):
-        problems.append(f"sum(enacted) {enacted} != total_laws {summary.get('total_laws')}")
+    if enacted + (summary.get("laws_without_sponsor") or 0) != summary.get("total_laws"):
+        problems.append(f"sum(enacted) {enacted} + laws without a sponsor != total_laws {summary.get('total_laws')}")
 
     recorded = (stats.get("verification") or {}).get("types") or {}
     for bill_type, count in per_type.items():
@@ -343,6 +364,8 @@ def main(argv=None):
     for label, kind, number in set_aside:
         if confirmed.get((kind, number)):
             accepted.append(f"{label}: {kind} {number} set aside, confirmed on {', '.join(confirmed[(kind, number)])}")
+        elif number.split("-")[0] != str(args.congress):
+            accepted.append(f"{label}: {kind} {number} set aside, numbered for another Congress")
         else:
             evidence.append((label, [("law_evidence_no_bill_confirms", f"{kind} {number}")]))
             classes["check2:law_evidence_no_bill_confirms"] += 1
@@ -363,7 +386,8 @@ def main(argv=None):
           f"({', '.join(f'{t} {n}' for t, n in per_type.items())}) | read by both: {len(bills)}")
     print(f"tally: {totals['total_bills']} bills, {totals['total_laws']} laws "
           f"({totals['public_laws']} public, {totals['private_laws']} private), "
-          f"{totals['bills_without_sponsor']} bills without a sponsor, {len(members)} member rows")
+          f"{totals['bills_without_sponsor']} bills without a sponsor "
+          f"({totals['laws_without_sponsor']} of them laws), {len(members)} member rows")
     print(f"check 1, parser vs second reader: agree {len(bills) - len(disagree)} | disagree {len(disagree)}")
     print(f"check 2, evidence for each law: {totals['total_laws']} laws confirmed twice | "
           f"set aside and explained {len(accepted)} | problems {len(evidence)}")

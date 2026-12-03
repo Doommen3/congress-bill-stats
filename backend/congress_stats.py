@@ -125,13 +125,22 @@ def parse_bill_status(raw: bytes) -> dict:
         else:
             cosponsors[who] = dict(_person(item), original=original)
 
+    congress = int(_text(bill, "congress"))
     became = {}  # ("Public" | "Private", "119-32") -> action date
+    signed = None  # date of the first "Signed by President." action
     for item in bill.findall("actions/item"):
-        m = BECAME_LAW_PATTERN.search(_text(item, "text"))
+        text = _text(item, "text")
+        m = BECAME_LAW_PATTERN.search(text)
         if m:
             became.setdefault((m.group(1), m.group(2)), _text(item, "actionDate"))
+        elif text == "Signed by President." and signed is None:
+            signed = _text(item, "actionDate")
     # A law counts only when the file names it twice, in <laws> and in a "Became ... Law No:"
-    # action (D-053). A law named by only one of the two is set aside, for the record.
+    # action (D-053). In a file with no "Became ... Law No:" action at all, a "Signed by
+    # President." action is the second evidence for a <laws> entry numbered for the bill's
+    # own Congress, dated by the signing (D-056). A law named by only one is set aside, for the record.
+    if became:
+        signed = None
     laws, laws_set_aside, entered = [], [], set()
     for item in bill.findall("laws/item"):
         law_type, number = _text(item, "type"), _text(item, "number")
@@ -139,6 +148,8 @@ def parse_bill_status(raw: bytes) -> dict:
         entered.add(key)
         if key in became:
             laws.append({"type": law_type, "number": number, "date": became[key]})
+        elif signed and number.split("-")[0] == str(congress):
+            laws.append({"type": law_type, "number": number, "date": signed})
         else:
             laws_set_aside.append({"type": law_type, "number": number})
     for kind, number in became:
@@ -146,9 +157,10 @@ def parse_bill_status(raw: bytes) -> dict:
             laws_set_aside.append({"type": f"{kind} Law", "number": number})
 
     return {
-        "congress": int(_text(bill, "congress")),
-        "type": _text(bill, "type").lower(),
-        "number": int(_text(bill, "number")),
+        "congress": congress,
+        # Files still in GovInfo's 1.0.0 layout say <billType> and <billNumber> (D-058).
+        "type": (_text(bill, "type") or _text(bill, "billType")).lower(),
+        "number": int(_text(bill, "number") or _text(bill, "billNumber")),
         "introduced_date": _text(bill, "introducedDate"),
         "sponsor": sponsor,
         "cosponsors": list(cosponsors.values()),
@@ -243,10 +255,11 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
     rows = {}           # (bioguide id, chamber) -> counts
     latest = {}         # (bioguide id, chamber) -> (recency key, person) of the member's most recent bill
     seen_as = {}        # bioguide id -> {(party, state)}
-    summary = dict.fromkeys(("total_bills", "total_laws", "public_laws", "private_laws", "bills_without_sponsor"), 0)
+    summary = dict.fromkeys(("total_bills", "total_laws", "public_laws", "private_laws", "bills_without_sponsor",
+                             "laws_without_sponsor"), 0)
     types, problems = {}, []
     confirmed = set()   # (Public | Private, number) of every law counted, on any bill
-    set_aside = []      # laws a file names only once (D-053)
+    set_aside = []      # laws a file names without the second evidence (D-053, D-056)
 
     for bill_type in COUNTED_TYPES:
         pattern = _bill_file_pattern(congress, bill_type)
@@ -278,6 +291,7 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
                 sponsor = bill["sponsor"]
                 if sponsor is None:
                     summary["bills_without_sponsor"] += 1
+                    summary["laws_without_sponsor"] += bool(kinds)  # counted as a law, on nobody's row (D-055)
                 else:
                     row = rows.setdefault((sponsor["bioguide_id"], chamber), _new_row())
                     row["sponsored_total"] += 1
@@ -318,13 +332,15 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
 
     sponsored = sum(r["sponsored_total"] for r in out_rows)
     enacted = sum(r["enacted_total"] for r in out_rows)
-    # A law set aside on one bill must be counted on another, or a law may be missing from the count.
+    # A law of this Congress set aside on one bill must be counted on another, or a law may be missing
+    # from the count. One numbered for another Congress cannot be this Congress's law (D-057).
     unconfirmed = sorted({law["number"] for law in set_aside
-                          if (law["type"].split(" ")[0], law["number"]) not in confirmed})
+                          if law["number"].split("-")[0] == str(congress)
+                          and (law["type"].split(" ")[0], law["number"]) not in confirmed})
     checks = {
         "files_match_listing": not problems,
         "sponsored_add_up": sponsored + summary["bills_without_sponsor"] == summary["total_bills"],
-        "enacted_add_up": enacted == summary["total_laws"],
+        "enacted_add_up": enacted + summary["laws_without_sponsor"] == summary["total_laws"],
         "laws_confirmed": not unconfirmed,
     }
     if unconfirmed:
@@ -333,7 +349,8 @@ def _tally(congress: int, folder: str, listings: dict, zip_stamps: dict, verifie
         problems.append(f"sum(sponsored) {sponsored} + {summary['bills_without_sponsor']} without a sponsor "
                         f"!= total_bills {summary['total_bills']}")
     if not checks["enacted_add_up"]:
-        problems.append(f"sum(enacted) {enacted} != total_laws {summary['total_laws']}")
+        problems.append(f"sum(enacted) {enacted} + {summary['laws_without_sponsor']} without a sponsor "
+                        f"!= total_laws {summary['total_laws']}")
     if problems:
         raise CongressBuildError(f"Congress {congress}: check failed, nothing written: " + "; ".join(problems))
 
