@@ -47,7 +47,7 @@ One FastAPI app (`backend/main.py`) serves the static page and the JSON API. Beh
 
 - The Illinois tables live in the database file committed with the code, `backend/congress_stats.db`, addressed by `IL_DATABASE_PATH`. Nothing reads `DATABASE_PATH` any more, but a host may still set it; the Illinois tables must not follow it (decision D-022).
 - Deploying Illinois data means committing that database and `cache/illinois/` to `main`; the host redeploys from `main`. `.github/workflows/refresh-illinois.yml` does this nightly for session 104 (schedule or manual start only; a push triggers no workflow). Pull before rebuilding locally, because the nightly job commits to the same files.
-- Session 103 is finished and static. Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
+- Sessions 103 and 102 are finished and static. Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
 - `/api/il-stats?refresh=true` starts an Illinois rebuild only for an address in `ADMIN_IP_ALLOWLIST`; anyone else gets the cached file (D-060).
 
 ## ILGA request rules

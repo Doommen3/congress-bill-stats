@@ -1013,7 +1013,7 @@ class TestHttp:
         for first in (0, 70, 140):          # any 10 seconds holds 140 requests, not 141
             assert sum(1 for t in starts if starts[first] <= t < starts[first] + 10) == 140
 
-    def test_a_slow_answer_never_puts_two_requests_in_flight(self, rated):
+    def test_a_slow_answer_adds_no_wait(self, rated):
         starts, took = rated
         took[0] = 0.2   # ILGA answers slower than the interval
         for n in range(5):
@@ -1022,7 +1022,9 @@ class TestHttp:
         gaps = [b - a for a, b in zip(starts, starts[1:])]
         assert all(abs(g - 0.2) < 1e-9 for g in gaps)   # the next starts when the answer is in, with no wait added
 
-    def test_requests_reuse_one_connection(self):
+    def test_requests_reuse_one_connection(self, monkeypatch):
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")   # a proxy set on this machine must not carry the local request
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
         import http.server
         import threading
 

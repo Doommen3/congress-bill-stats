@@ -249,4 +249,4 @@ Triaged items only, in the format in `BACKLOG.format.md`. Devin drops new to-do 
 - Verify: `cd backend && ../.venv/bin/python -m pytest -p no:cacheprovider -q tests`, plus the checks table in the spec for each session
 - Out of scope: the 93rd to 97th, which have no member files at ILGA (D-072); resolutions (B-04); the check 2 limit (B-02); the 105th (B-05)
 - Needs from Devin: a go-ahead before each session's first request (Gate A) and before each push (Gate B)
-- Links: spec `.claude/plans/il-past-sessions.md`, approved 2026-12-03; branch `feat/il-past-sessions`; D-065 to D-074
+- Links: spec `.claude/plans/il-past-sessions.md`, approved 2026-12-03; branches `feat/il-past-sessions` and `feat/il-102-session`; D-065 to D-081; the 102nd's report `docs/il-102-load-report.md`

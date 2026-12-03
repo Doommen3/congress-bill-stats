@@ -6,7 +6,7 @@ The Illinois tables and the Congress stats files are recorded. The committed dat
 
 ## il_bills
 - **Where:** `backend/congress_stats.db` (SQLite, committed; path set by `IL_DATABASE_PATH`) · **Format:** SQLite table
-- **Rows:** 20,015 (as of 2026-12-03): 9,926 for session 103, 10,089 for session 104 · **Grain:** one row per House or Senate bill per General Assembly
+- **Rows:** 30,138 (as of 2026-12-03): 10,123 for session 102, 9,926 for session 103, 10,089 for session 104 · **Grain:** one row per House or Senate bill per General Assembly
 - **Columns:**
   - `bill_id` (TEXT, primary key) — `{session}-{hb|sb}-{number}`, number not zero-padded
   - `ga_session` (INTEGER), `bill_type` (TEXT, `hb` or `sb`), `bill_number` (INTEGER)
@@ -26,7 +26,7 @@ The Illinois tables and the Congress stats files are recorded. The committed dat
 
 ## ILGA raw files
 - **Where:** `data/ilga/<session>/` on Devin's Mac (ignored by git, not pushed; path set by `IL_RAW_DIR`) · **Format:** XML files plus one JSON file per session
-- **Rows:** 9,926 bill files for session 103 and 10,089 for session 104 (as of 2026-12-03); two member files per session; session 102 holds member files only · **Grain:** one file per House or Senate bill per General Assembly, exactly as ILGA served it
+- **Rows:** 10,123 bill files for session 102, 9,926 for session 103 and 10,089 for session 104 (as of 2026-12-03); two member files per session; session 101 holds member files only; session 102 also holds its two request logs (`fetch.log`, `fetch-2.log`) · **Grain:** one file per House or Senate bill per General Assembly, exactly as ILGA served it
 - **Columns:** `bills/{session}00{HB|SB}{NNNN}.xml` (bill number zero-padded to 4); `{session}HouseMembers.xml`, `{session}SenateMembers.xml`; `stamps.json` maps each bill filename to ILGA's listing timestamp for the kept copy
 - **Natural key:** filename; maps to `il_bills.bill_id` as `{session}-{hb|sb}-{number without padding}` — verified 1:1 for both sessions 2026-12-03
 - **Joins:** `il_bills` ON filename to `bill_id` (1:1); `stamps.json` value equals `il_bills.source_modified` (equal for all 20,015 bills, 2026-12-03)
@@ -35,7 +35,8 @@ The Illinois tables and the Congress stats files are recorded. The committed dat
 
 ## il_legislators
 - **Where:** `backend/congress_stats.db` · **Format:** SQLite table
-- **Rows:** 372 (as of 2026-12-03): 189 for session 103 (12 former), 183 for session 104 (6 former) · **Grain:** one row per member per chamber per General Assembly
+- **Rows:** 563 (as of 2026-12-03): 191 for session 102 (14 former), 189 for session 103 (12 former), 183 for session 104 (6 former) · **Grain:** one row per member per chamber per General Assembly
+- **Session 102 and earlier:** ILGA's member files give `Name`, `Party` and `District` only, so `first_name` and `last_name` are taken from `name`: the first word, and the last word after dropping a suffix (D-071). A seeded former member is kept unless a sitting member with the same full name holds that seat (D-080).
 - **Columns:** `member_id` (TEXT, primary key), `ga_session` (INTEGER), `chamber` (TEXT, `house` or `senate`), `district` (INTEGER), `name`, `first_name`, `last_name` (TEXT), `party` (TEXT, `D` or `R`), `title` (TEXT, nullable), `is_former` (INTEGER, 0 or 1), `updated_at` (INTEGER)
 - **Natural key:** `member_id` — verified unique 2026-12-03. Current members: `{session}-{chamber}-{district}`. Former members: `{session}-{chamber}-former-{name-slug}`
 - **Joins:** `il_bills` ON `member_id = sponsor_member_id` (1:N); `il_laws` ON `member_id = sponsor_member_id` (1:N)
@@ -44,7 +45,7 @@ The Illinois tables and the Congress stats files are recorded. The committed dat
 
 ## il_laws
 - **Where:** `backend/congress_stats.db` · **Format:** SQLite table
-- **Rows:** 1,936 (as of 2026-12-03): 1,082 for session 103, 854 for session 104 · **Grain:** one row per Public Act
+- **Rows:** 3,080 (as of 2026-12-03): 1,144 for session 102, 1,082 for session 103, 854 for session 104 · **Grain:** one row per Public Act
 - **Columns:** `law_id` (TEXT, primary key, `PA-NNN-NNNN`), `ga_session` (INTEGER), `public_act_number` (TEXT), `bill_id` (TEXT), `sponsor_member_id` (TEXT, nullable), `effective_date` (TEXT; not populated, 0 of 1,082 rows for session 103), `updated_at` (INTEGER)
 - **Natural key:** `law_id` — verified unique 2026-12-03
 - **Joins:** `il_bills` ON `bill_id` (1:1; 0 orphans as of 2026-12-03); `il_legislators` ON `sponsor_member_id = member_id` (N:1)
@@ -53,7 +54,7 @@ The Illinois tables and the Congress stats files are recorded. The committed dat
 
 ## il_cache_metadata
 - **Where:** `backend/congress_stats.db` · **Format:** SQLite table
-- **Rows:** 2 (one per session) · **Grain:** one row per General Assembly
+- **Rows:** 3 (one per session) · **Grain:** one row per General Assembly
 - **Columns:** `ga_session` (INTEGER), `last_full_refresh` (INTEGER), `total_bills`, `total_laws`, `total_members`, `unmatched_sponsors` (INTEGER), `stats_json` (TEXT, the full stats payload)
 - **Quirks:** the same payload is written to `cache/illinois/il_stats_{session}.json`. The stats route (`load_il_cache`) reads that file first and this table only as a fallback
 

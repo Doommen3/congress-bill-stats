@@ -190,7 +190,8 @@ is explained.
 | Public Acts | One request for ILGA's `Public Acts/<N>/` listing; stored set equals listed set |
 | Parser against ILGA's sponsor line | `backend/scripts/reconcile_il_sponsors.py data/ilga/<N>/bills --session <N>`: check 1 shows 0 disagreements and 0 unparsed. Check 2's count is reported; its limit waits on B-02 |
 | Totals | Sponsored totals sum to the bill count; enacted totals sum to the act count |
-| Pace | Requests in the log divided by the run's seconds is 14 a second or less |
+| Pace | Requests in the log divided by the run's seconds is 14 a second or less, and no 10 seconds hold more than 140 |
+| Sponsor names against matched members | Every sponsor name matched to a member whose name differs is listed and read; none is a different person (D-080) |
 | Other sessions | Row counts and stats files for 103 and 104 equal `origin/main` |
 | Second build | Writes nothing |
 | Tests | `cd backend && ../.venv/bin/python -m pytest -q tests` |
@@ -253,9 +254,9 @@ The rows as recorded are in `docs/decisions.md`; that file governs if the two di
 | Step | Status | Evidence | Commit |
 |---|---|---|---|
 | Part A: setup | done 2026-12-03 | Suite: 206 passed, 2 skipped. The 103rd rebuilt offline into a scratch database: 9,926 bills, 1,082 laws, 0 unmatched, equal to the committed stats file. Held 102nd member files: 118 and 59 members, each with a first and last name. Committed database and stats files unchanged. Reviewer: nothing blocking | `0bb4cdf3`, pushed to `main` 2026-12-03 (D-076) |
-| 102nd (2021-2022) | Gate A passed 2026-12-03 (D-075); round in progress on `feat/il-102-session` | 10,123 HB and SB files listed at ILGA on 2026-12-03 | |
-| Pace fix (D-077), made during the 102nd round at Devin's instruction | in progress | The 102nd load ran at about 50 requests per 10 s, a third of the 140 Devin set. A past-session load must reach 140 per 10 s and not exceed it | |
-| 101st (2019-2020) | not started | | |
+| 102nd (2021-2022) | built and checked 2026-12-03; waits at Gate B (push) | 10,123 bills, 1,144 Public Acts, 191 rows (14 former), 0 unmatched; report `docs/il-102-load-report.md` | `f888756b` on `feat/il-102-session` |
+| Pace fix (D-077 to D-079), made during the 102nd round at Devin's instruction | done 2026-12-03, `8fc60966`. Measured: 132 per 10 s on average, 135 at most | The 102nd load ran at about 50 requests per 10 s, a third of the 140 Devin set. A past-session load must reach 140 per 10 s and not exceed it | |
+| 101st (2019-2020) | waits at Gate A | member files held in `data/ilga/101/` | |
 | 100th (2017-2018) | not started | | |
 | 99th (2015-2016) | not started | | |
 | 98th (2013-2014) | not started | | |
