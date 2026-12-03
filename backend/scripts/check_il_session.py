@@ -2,7 +2,8 @@
 Checks for one loaded Illinois General Assembly session: the data checks of step B3 in
 .claude/plans/il-past-sessions.md. Reads the database, the stats file and the kept raw
 files. Makes no request unless --public-acts is given, which sends ONE request to ILGA
-for that session's Public Acts listing (keep it 10 seconds from any other request).
+for that session's Public Acts listing (keep it 10 seconds from any other request) and
+keeps the listing in data/ilga/<session>/public_acts.html, so a later run asks nothing.
 
 Usage (from the repo root):
     python backend/scripts/check_il_session.py 101
@@ -141,11 +142,24 @@ def main() -> int:
 
     # Public Acts against ILGA's list: one request
     if args.public_acts:
-        listed = set(re.findall(rf"\b({n}-\d{{4}})\b", il.il_http_get(f"{il.IL_FTP_ROOT}/Public Acts/{n}/").text))
+        kept = os.path.join(raw, "public_acts.html")  # the listing of a finished session does not change: ask once, keep it
+        if not os.path.exists(kept):
+            with open(kept, "w", encoding="utf-8") as f:
+                f.write(il.il_http_get(f"{il.IL_FTP_ROOT}/Public Acts/{n}/").text)
+        with open(kept, encoding="utf-8") as f:
+            listing = f.read()
+        listed = set(re.findall(rf'HREF="[^"]*/({n}-\d{{4}})\.html?"', listing, re.IGNORECASE))  # one file per act
         have = {r[0] for r in con.execute("select public_act_number from il_laws where ga_session=?", (n,))}
-        check("Public Acts against ILGA's list", listed == have and bool(listed),
-              f"{len(listed)} listed ({min(listed, default='-')} to {max(listed, default='-')}), {len(have)} stored, "
-              f"missing {sorted(listed - have)[:8]}, extra {sorted(have - listed)[:8]}")
+        # Acts are numbered from 0001 without a gap. ILGA's 100th folder also holds three files named
+        # after a bill number (100-2571 is HB 2571, which is Public Act 100-0668); those are not acts.
+        numbers = sorted(int(x.split("-")[1]) for x in listed)
+        run = 0
+        while run < len(numbers) and numbers[run] == run + 1:
+            run += 1
+        acts = {f"{n}-{k:04d}" for k in range(1, run + 1)}
+        check("Public Acts against ILGA's list", have == acts and bool(acts),
+              f"{run} listed in an unbroken run from {n}-0001, {len(have)} stored, missing {sorted(acts - have)[:8]}, "
+              f"extra {sorted(have - acts)[:8]}; listed outside the run (read them): {sorted(listed - acts) or 'none'}")
 
     print("FAILED: " + "; ".join(failed) if failed else "all checks passed")
     return 1 if failed else 0

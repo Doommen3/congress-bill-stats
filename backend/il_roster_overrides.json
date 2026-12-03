@@ -79,5 +79,37 @@
       {"name": "William E. Brady", "chamber": "senate", "district": 44, "party": "R"},
       {"name": "John J. Cullerton", "chamber": "senate", "district": 6, "party": "D"}
     ]
+  },
+  "100": {
+    "aliases": {},
+    "former_members": [
+      {"name": "Brandon W. Phelps", "chamber": "house", "district": 118, "party": "D"},
+      {"name": "Brian W. Stewart", "chamber": "house", "district": 89, "party": "R"},
+      {"name": "Chad Hays", "chamber": "house", "district": 104, "party": "R"},
+      {"name": "Cynthia Soto", "chamber": "house", "district": 4, "party": "D"},
+      {"name": "Daniel V. Beiser", "chamber": "house", "district": 111, "party": "D"},
+      {"name": "Elaine Nekritz", "chamber": "house", "district": 57, "party": "D"},
+      {"name": "Elgie R. Sims, Jr.", "chamber": "house", "district": 34, "party": "D"},
+      {"name": "Emily McAsey", "chamber": "house", "district": 85, "party": "D"},
+      {"name": "Juliana Stratton", "chamber": "house", "district": 5, "party": "D"},
+      {"name": "Laura Fine", "chamber": "house", "district": 17, "party": "D"},
+      {"name": "Lou Lang", "chamber": "house", "district": 16, "party": "D"},
+      {"name": "Nick Sauer", "chamber": "house", "district": 51, "party": "R"},
+      {"name": "Patricia R. Bellock", "chamber": "house", "district": 47, "party": "R"},
+      {"name": "Robert W. Pritchard", "chamber": "house", "district": 70, "party": "R"},
+      {"name": "Silvana Tabares", "chamber": "house", "district": 21, "party": "D"},
+      {"name": "Chris Nybo", "chamber": "senate", "district": 24, "party": "R"},
+      {"name": "Christine Radogno", "chamber": "senate", "district": 41, "party": "R"},
+      {"name": "Daniel Biss", "chamber": "senate", "district": 9, "party": "D"},
+      {"name": "Donne E. Trotter", "chamber": "senate", "district": 17, "party": "D"},
+      {"name": "Ira I. Silverstein", "chamber": "senate", "district": 8, "party": "D"},
+      {"name": "James F. Clayborne, Jr.", "chamber": "senate", "district": 57, "party": "D"},
+      {"name": "Karen McConnaughay", "chamber": "senate", "district": 33, "party": "R"},
+      {"name": "Kwame Raoul", "chamber": "senate", "district": 13, "party": "D"},
+      {"name": "Michael Connelly", "chamber": "senate", "district": 21, "party": "R"},
+      {"name": "Pamela J. Althoff", "chamber": "senate", "district": 32, "party": "R"},
+      {"name": "Tim Bivins", "chamber": "senate", "district": 45, "party": "R"},
+      {"name": "Daniel J. Burke", "chamber": "house", "district": 1, "party": "D"}
+    ]
   }
 }

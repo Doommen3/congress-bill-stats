@@ -20,7 +20,7 @@ python backend/refresh_illinois.py --session 103 --full --offline   # re-parse k
 IL_FTP_ROOT=https://ftp.ilga.gov IL_REQUEST_DELAY=0 IL_REQUEST_INTERVAL=0.0715 IL_MAX_FETCH_PER_RUN=0 \
   python backend/refresh_illinois.py --session 102 --kept-members   # first load of a past session; ask Devin first (D-065)
 python backend/scripts/reconcile_il_sponsors.py data/ilga/104/bills --session 104   # parser cross-check
-python backend/scripts/check_il_session.py 101   # data checks of a loaded past session; --public-acts sends one request to ILGA
+python backend/scripts/check_il_session.py 101   # data checks of a loaded past session; --public-acts sends one request to ILGA the first time and keeps the listing
 
 # Congress data
 python backend/refresh_congress.py --congress 119             # one Congress; downloads only zips not already held unchanged
@@ -48,7 +48,7 @@ One FastAPI app (`backend/main.py`) serves the static page and the JSON API. Beh
 
 - The Illinois tables live in the database file committed with the code, `backend/congress_stats.db`, addressed by `IL_DATABASE_PATH`. Nothing reads `DATABASE_PATH` any more, but a host may still set it; the Illinois tables must not follow it (decision D-022).
 - Deploying Illinois data means committing that database and `cache/illinois/` to `main`; the host redeploys from `main`. `.github/workflows/refresh-illinois.yml` does this nightly for session 104 (schedule or manual start only; a push triggers no workflow). Pull before rebuilding locally, because the nightly job commits to the same files.
-- Sessions 103, 102 and 101 are finished and static. Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
+- Sessions 103, 102, 101 and 100 are finished and static. Session 104 is the default (`DEFAULT_IL_SESSION`) and the only one the nightly job refreshes.
 - `/api/il-stats?refresh=true` starts an Illinois rebuild only for an address in `ADMIN_IP_ALLOWLIST`; anyone else gets the cached file (D-060).
 
 ## ILGA request rules
