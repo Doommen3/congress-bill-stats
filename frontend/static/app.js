@@ -4,6 +4,7 @@
 let currentLegislature = 'congress'; // 'congress' | 'illinois'
 let currentData = [];
 let currentSummary = null;
+let congressList = null; // from /api/congresses: [{congress, verified_at, stale}], newest first
 let sortKey = 'sponsored_total';
 let sortDir = 'desc';
 const MIN_BIPARTISAN_EVENTS = 10;
@@ -116,7 +117,7 @@ function switchLegislature(legislature) {
 
   // Update data note
   if (legislature === 'congress') {
-    dataNoteEl.textContent = 'Law counts use the Congress.gov /law endpoint for accurate enacted legislation data. First load may take a few minutes; then it\'s cached.';
+    dataNoteEl.textContent = 'Built from GovInfo\'s BILLSTATUS bulk files. Counts cover House and Senate bills and joint resolutions; simple and concurrent resolutions are not counted.';
   } else {
     dataNoteEl.textContent = 'Data from Illinois General Assembly FTP XML files. Most Bipartisan uses an adjusted score and requires at least 10 co-sponsorships in the leaderboard.';
   }
@@ -436,15 +437,29 @@ function renderLeaderboard() {
 // ==========================================
 // Data Loading
 // ==========================================
-async function loadCongressData(forceRefresh = false) {
-  const congress = parseInt(congressInput.value || '119', 10);
-  setStatus('Loading (first run may take a few minutes)...');
+// Only Congresses whose committed stats file passed its checks; the newest is selected.
+async function loadCongressList() {
+  const r = await fetch('/api/congresses');
+  if (!r.ok) throw new Error(`could not list Congresses (${r.status})`);
+  congressList = (await r.json()).congresses || [];
+  congressInput.innerHTML = congressList
+    .map(c => `<option value="${c.congress}">${c.congress}</option>`)
+    .join('');
+}
+
+async function loadCongressData() {
+  setStatus('Loading...');
   loadBtn.disabled = true;
   loadBtn.textContent = 'Loading...';
 
   try {
-    const refreshParam = forceRefresh ? '&refresh=true' : '';
-    const r = await fetch(`/api/stats?congress=${encodeURIComponent(congress)}${refreshParam}`);
+    if (congressList === null) await loadCongressList();
+    if (!congressList.length) {
+      setStatus('No verified Congress data is available.');
+      return;
+    }
+    const congress = parseInt(congressInput.value, 10);
+    const r = await fetch(`/api/stats?congress=${encodeURIComponent(congress)}`);
     if (!r.ok) {
       const t = await r.text();
       setStatus('Error: ' + t.slice(0, 300));
@@ -454,8 +469,19 @@ async function loadCongressData(forceRefresh = false) {
     currentData = json.rows || [];
     currentSummary = json.summary || null;
 
-    const genTime = json.generated_at ? new Date(json.generated_at * 1000).toLocaleString() : 'unknown';
-    setStatus(`Loaded ${currentData.length} legislators for the ${json.congress}th Congress. Data as of: ${genTime}`);
+    const verifiedAt = json.verification && json.verification.verified_at;
+    const verifiedTime = verifiedAt ? new Date(verifiedAt).toLocaleString() : 'unknown';
+    const loaded = `Loaded ${currentData.length} legislators for the ${json.congress}th Congress.`;
+    const listed = congressList.find(c => c.congress === json.congress);
+    if (listed && listed.stale) {
+      setStatus(`${loaded} `);
+      const warning = document.createElement('span');
+      warning.className = 'stale-warning';
+      warning.textContent = `Last verified ${verifiedTime}`;
+      statusEl.appendChild(warning);
+    } else {
+      setStatus(`${loaded} Data as of: ${verifiedTime}`);
+    }
     render();
   } catch (e) {
     setStatus('Network error: ' + (e && e.message ? e.message : e));
@@ -497,7 +523,7 @@ async function loadIllinoisData(forceRefresh = false) {
 
 async function loadData(forceRefresh = false) {
   if (currentLegislature === 'congress') {
-    await loadCongressData(forceRefresh);
+    await loadCongressData();
   } else {
     await loadIllinoisData(forceRefresh);
   }

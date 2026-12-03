@@ -30,7 +30,7 @@
     <section id="congressControls" class="controls">
       <div class="control">
         <label>Congress</label>
-        <input id="congressInput" type="number" min="81" value="119">
+        <select id="congressInput"></select>
       </div>
       <div class="control">
         <label>Chamber</label>
@@ -192,7 +192,7 @@
     <div id="summary" class="summary muted mb"></div>
 
     <p id="dataNote" class="tiny muted">
-      Law counts use the Congress.gov /law endpoint for accurate enacted legislation data. First load may take a few minutes; then it's cached.
+      Built from GovInfo's BILLSTATUS bulk files. Counts cover House and Senate bills and joint resolutions; simple and concurrent resolutions are not counted.
     </p>
   </div>
 

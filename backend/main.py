@@ -29,6 +29,12 @@ try:
 except ImportError:
     import bulk_bill_status as bulk_status
 
+# The committed, verified Congress stats files (D-045)
+try:
+    from . import congress_stats
+except ImportError:
+    import congress_stats
+
 # =======================
 # Config
 # =======================
@@ -1211,73 +1217,21 @@ def health_check():
     return {"status": "ok", "timestamp": int(time.time())}
 
 
+@app.get("/api/congresses")
+def api_congresses():
+    """Congresses whose committed stats file passed its checks, newest first (D-048, D-042)."""
+    return {"congresses": congress_stats.verified_congresses()}
+
+
 @app.get("/api/stats")
-def api_stats(
-    congress: int = Query(DEFAULT_CONGRESS, ge=81, le=999),
-    refresh: bool = Query(False, description="Force rebuild and refresh cache."),
-    background: bool = Query(False, description="Run refresh in background, return cached data immediately."),
-    cosponsors: str = Query("full", description="Cosponsor refresh mode: full, skip, or incremental."),
-    cosponsor_source: str = Query("auto", description="Cosponsor source: auto, api, or bulk XML."),
-    background_tasks: BackgroundTasks = None,
-    request: Request = None,
-):
+def api_stats(congress: int = Query(DEFAULT_CONGRESS, ge=81, le=999)):
     """
-    Get legislator statistics for a Congress.
-
-    - If cached data exists and refresh=False, returns cached data immediately.
-    - If refresh=True and background=True, returns cached data and refreshes in background.
-    - If refresh=True and background=False, rebuilds stats synchronously.
+    Legislator statistics for a Congress: the committed, verified stats file and nothing else (D-045).
+    The site builds nothing; a refresh parameter is ignored. 404 when the Congress is not listed.
     """
-    print(f"[api_stats] start congress={congress} refresh={refresh} background={background}", flush=True)
-
-    is_admin = _is_admin_request(request) if request else False
-    cosponsor_mode = _normalize_cosponsor_mode(cosponsors)
-    cosponsor_source = _normalize_cosponsor_source(cosponsor_source)
-    api_key = _select_api_key(is_admin)
-
-    cached = load_cache(congress)
-
-    # If background refresh requested and we have cached data
-    if refresh and background and cached and background_tasks:
-        if not is_admin:
-            cached["_refresh_status"] = "blocked"
-            return JSONResponse(cached)
-        # Check if already refreshing
-        status = _refresh_status.get(congress, {})
-        if status.get("status") != "running":
-            background_tasks.add_task(
-                _do_background_refresh,
-                congress,
-                cosponsor_mode,
-                cosponsor_source,
-            )
-            print(f"[api_stats] Started background refresh for Congress {congress}", flush=True)
-
-        # Return cached data with refresh status
-        cached["_refresh_status"] = "pending"
-        return JSONResponse(cached)
-
-    # Return cached if not forcing refresh
-    if not refresh and cached:
-        return JSONResponse(cached)
-
-    if refresh and not is_admin:
-        if cached:
-            return JSONResponse(cached)
-        raise HTTPException(status_code=403, detail="Refresh is restricted to admin.")
-
-    # Block cold builds for non-admins
-    if not cached and not is_admin:
-        raise HTTPException(status_code=503, detail="Cache not ready. Admin must refresh.")
-
-    # Synchronous refresh (admin-only or cache miss for admin)
-    stats = build_stats(
-        congress,
-        api_key=api_key,
-        cosponsor_mode=cosponsor_mode,
-        cosponsor_source=cosponsor_source,
-    )
-    save_cache(congress, stats)
+    stats = congress_stats.verified_stats(congress)
+    if stats is None:
+        raise HTTPException(status_code=404, detail=f"No verified data for Congress {congress}.")
     return JSONResponse(stats)
 
 

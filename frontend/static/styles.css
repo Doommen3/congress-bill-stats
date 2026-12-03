@@ -304,3 +304,6 @@ tbody tr:hover { background: #f8fafc; }
   z-index: 100;
   white-space: nowrap;
 }
+
+/* A Congress whose last check is older than 36 hours */
+.stale-warning { color: #b45309; font-weight: 600; }

@@ -13,7 +13,7 @@ import time
 import threading
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -414,3 +414,36 @@ def build_congress_stats(congress: int, offline: bool = False) -> dict:
     stats = _tally(congress, folder, listings, zip_stamps, verified_at)
     _write_json(stats_path, stats)
     return stats
+
+
+# =======================
+# Reading the committed files (the web routes)
+# =======================
+# The newest Congress is re-checked nightly; its check older than this is shown as a warning (D-042).
+STALE_AFTER = timedelta(hours=36)
+
+
+def verified_stats(congress: int):
+    """The committed stats file for one Congress, or None unless it passed its checks (D-048)."""
+    path = congress_cache_path(congress)
+    if not os.path.exists(path):
+        return None
+    stats = _read_json(path)
+    return stats if (stats.get("verification") or {}).get("complete") is True else None
+
+
+def verified_congresses() -> list:
+    """Congresses with a verified stats file, newest first. Only the newest can be stale (D-042)."""
+    if not os.path.isdir(CONGRESS_CACHE_DIR):
+        return []
+    found = []
+    for name in os.listdir(CONGRESS_CACHE_DIR):
+        match = re.fullmatch(r"stats_(\d+)\.json", name)
+        stats = verified_stats(int(match.group(1))) if match else None
+        if stats:
+            found.append({"congress": int(match.group(1)), "verified_at": stats["verification"]["verified_at"], "stale": False})
+    found.sort(key=lambda item: item["congress"], reverse=True)
+    if found:
+        verified = datetime.strptime(found[0]["verified_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        found[0]["stale"] = _now() - verified > STALE_AFTER
+    return found
