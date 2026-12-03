@@ -1329,7 +1329,7 @@ def build_il_stats(ga_session: int, incremental: bool = True) -> Dict[str, Any]:
     if sponsor_updates:
         il_db.update_il_bill_sponsors(sponsor_updates)
     il_db.replace_il_legislators(ga_session, roster)
-    il_db.save_il_laws_batch(ga_session, laws)
+    il_db.replace_il_laws(ga_session, laws)
     save_il_cache(ga_session, stats)
     print(
         f"[il_build] Final: {len(roster)} legislators ({len(roster) - len(house_members) - len(senate_members)} former), "

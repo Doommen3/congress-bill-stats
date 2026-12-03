@@ -302,10 +302,11 @@ def save_il_law(ga_session: int, public_act_number: str, bill_id: str = None,
         conn.commit()
 
 
-def save_il_laws_batch(ga_session: int, laws: List[Dict[str, Any]]):
-    """Save multiple Illinois laws in a single transaction."""
+def replace_il_laws(ga_session: int, laws: List[Dict[str, Any]]):
+    """Make the session's stored laws exactly `laws`, in one transaction."""
     with get_db_connection() as conn:
         cursor = conn.cursor()
+        cursor.execute("DELETE FROM il_laws WHERE ga_session = ?", (ga_session,))
         now = int(time.time())
         data = []
         for law in laws:

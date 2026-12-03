@@ -412,6 +412,25 @@ class TestRefresh:
         assert (carol["primary_sponsor_total"], carol["co_sponsor_total"]) == (1, 1)
         assert row(stats, "Bob Brown")["enacted_total"] == 1
 
+    def test_withdrawn_public_act_leaves_the_laws_table(self, ilga):
+        def stored_laws():
+            conn = sqlite3.connect(il_db.DB_PATH)
+            try:
+                return sorted(r[0] for r in conn.execute(
+                    "SELECT public_act_number FROM il_laws WHERE ga_session = 104"))
+            finally:
+                conn.close()
+
+        ilga.put("10400HB0002.xml", HB2_UPDATED, "3/1/2026 11:20 PM")   # enacted as 104-0002
+        run_refresh(ilga)
+        assert stored_laws() == ["104-0001", "104-0002"]
+
+        ilga.put("10400HB0002.xml", HB2, "3/5/2026 11:20 PM")            # ILGA takes the public act back
+        stats = run_refresh(ilga)
+
+        assert stats["summary"]["total_laws"] == 1
+        assert stored_laws() == ["104-0001"]
+
     def test_fetch_cap_defers_the_rest_to_later_runs(self, ilga, monkeypatch):
         monkeypatch.setattr(il, "IL_MAX_FETCH_PER_RUN", 2)
 
