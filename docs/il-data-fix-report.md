@@ -1,6 +1,6 @@
 # Illinois data fix: report
 
-Date: 2026-12-02 (work ran into 2026-12-03 UTC). Branch `fix/il-data-collection`, not pushed.
+Date: 2026-12-02 (work ran into 2026-12-03 UTC). Branch `fix/il-data-collection`, merged to `main` and pushed 2026-12-03 (D-021).
 Request: `to_do/Congress_stats-todo_inbox`, first item. Decisions: `docs/decisions.md`.
 
 ## Findings
@@ -73,8 +73,8 @@ Causes:
 
 | Check | Result |
 |---|---|
-| Test suite (`pytest -m "not live_factual"`) | 148 passed, 2 skipped (both pre-existing: a placeholder fixture and a test that needs a Congress API key) |
-| New collection tests (`test_il_collection.py`) | 31 passed; 26 of the first 28 failed before the fix |
+| Test suite (`pytest -m "not live_factual"`) | 149 passed, 2 skipped (both pre-existing: a placeholder fixture and a test that needs a Congress API key) |
+| New collection tests (`test_il_collection.py`) | 32 passed; 26 of the first 28 failed before the fix |
 | Parser vs ILGA's sponsor line, all 10,089 bills, 38,135 names | 0 disagreements (2,392 before) |
 | Parser vs independent replay of the action log | agree on 10,050; differ on 39 (see below) |
 | Bills stored vs bill files | 10,089 = 10,089, ids identical |
@@ -105,8 +105,19 @@ It raised four minor points: the two roster limits listed below (3 and 4), a
 withdrawn public act lingering in the internal `il_laws` table (fixed, with a
 test), and Paul Jacobs appearing twice by design (D-012).
 
+**After the first push (2026-12-03 00:22 UTC, D-021).** The live site
+redeployed within two minutes. Its table then showed the rebuilt data (10,089
+bills, 852 laws, 183 rows), but its timeline and graph still showed February's
+8,256 bills. Cause: the host keeps its database on a persistent disk through
+`DATABASE_PATH`, and the Illinois code read that same setting, so the database
+committed to git never reached those two views. Fix (D-022, commit f63f188 on
+`fix/il-database-path`): Illinois tables are read from the file that ships
+with the code, set by `IL_DATABASE_PATH`. Checked locally by starting the app
+with `DATABASE_PATH` pointing at a copy of February's database: timeline
+10,089 filed and 852 enacted, graph with both chambers, 149 tests pass.
+
 Not verified: a run from a GitHub-hosted runner (ILGA may refuse those
-addresses), the host's redeploy on the data commit, and the page in a browser.
+addresses), and the page in a browser.
 
 ## Coverage
 
