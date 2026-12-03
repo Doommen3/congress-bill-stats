@@ -37,3 +37,6 @@ backend/cache/billstatus/
 # Raw ILGA files kept locally so rebuilds need no further ILGA requests; not pushed (D-037)
 data/ilga/
 .il_mirror/
+
+# GovInfo BILLSTATUS zips and listings kept locally so a rebuild needs no further request; not pushed (D-044)
+data/govinfo/

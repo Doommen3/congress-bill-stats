@@ -111,7 +111,7 @@ Branch `feat/congress-bulk-pipeline`. Local commits on the branch are part of th
 |---|---|---|---|
 | 0 | Plan, decisions, backlog | done 2026-12-03 | the commit that added this file; D-039 to D-048 |
 | 1 | Tests and checker first | done 2026-12-03 | 42 of 43 new tests fail, all because nothing is implemented yet (no `congress_stats`, no `refresh_congress`, no new routes); the fake GovInfo and every expected value were checked against the checker's second reader. Changes from the step as written: S.J.Res. 59 (17 KB) stands in for H.R. 1 (2 MB) as the amendment-cosponsor fixture; no real file lacks a sponsor, so that case is H.R. 10 with the element cut out in the test; the route tests for step 4 are written too (`test_congress_api.py`); D-049 to D-052 |
-| 2 | `congress_stats.py`, `refresh_congress.py` | not started | |
+| 2 | `congress_stats.py`, `refresh_congress.py` | done 2026-12-03 | re-run by the main session: `tests/test_congress_collection.py` 35 passed; whole suite without `test_congress_api.py` 197 passed, 4 skipped; new parser and the checker's second reader agree on all 11,311 files of the February snapshot (checks 1 and 2, 0 problems). Known limit: an `--offline` rebuild reports the time this Mac last read the listing, which can be older than the committed file's check time; the next nightly run corrects it |
 | 3 | Load and reconcile the 119th | not started | |
 | 4 | Endpoints and page | not started | |
 | A | Checkpoint: Devin sees the 119th numbers | not reached | |
@@ -163,3 +163,12 @@ The tests are the authority; this is the summary.
 - **February snapshot, the four counted types only (11,311 files, profiled 2026-12-03):** every file is `billStatus` version 3.0.0 with exactly one bill-level sponsor; 546 members, none with a party or state that differs between files; 104,908 cosponsor entries, 34 withdrawn (31 bills); one member listed twice on one bill (S. 1383, withdrew and signed on again); no sponsor listed as own cosponsor; 9 files whose first `cosponsors` element belongs to an amendment and 23 with any amendment cosponsors; 74 laws, all public, each with two "Became Public Law No:" actions on the same date (codes E40000 and 36000); one by-request bill (S. 2844, which also has an `onBehalfOfSponsor` element); 5 "Reserved for the Speaker" placeholders with a sponsor. The checker's second reader gives 104,874 active cosponsorships, 56,116 of them original, 11,311 sponsored, 74 enacted.
 - **Fixtures (`backend/tests/fixtures/billstatus/`, real, unchanged):** hr10, hr4401, s201, s1356, s1383, s2844, hjres133, sjres59. Together: 8 bills, 2 laws, 25 members, 18 active cosponsorships, 8 original.
 - **Not yet seen in a real file:** a private law, a bill with no sponsor, any Congress before the 119th. Step 5 adds a real fixture for each one it meets.
+- **Effect of the new counting rules, measured on the February snapshot (for checkpoint A; old = `bulk_bill_status.py` reader with the old tally rule, new = the checker's second reader):**
+
+  | | measures | cosponsorships | original | members |
+  |---|---|---|---|---|
+  | old reader, all 8 types | 13,035 | 124,546 | 71,295 | 546 |
+  | old reader, 4 counted types | 11,311 | 104,889 | 56,129 | 546 |
+  | new rule, 4 counted types | 11,311 | 104,874 | 56,116 | 546 |
+
+  Dropping resolutions (D-040) is the large change: 435 of 546 members lose sponsored measures (median 2, largest 27) and 544 lose cosponsorships (median 30, largest 185); nobody disappears. Reading bill-level cosponsors only removes 15 amendment cosponsorships from 12 members (13 of them marked original) and changes no sponsored total. The live site (read 2026-12-03, saved as the "before" picture) shows sums of 13,041 sponsored, 124,546 cosponsorships and 71,295 original: the cosponsor figures equal the old reader's on all 8 types exactly, so the live cosponsors came from this snapshot, and the live site lists 6 more measures than the snapshot holds. 22 of its 546 rows have no chamber, so the page's House and Senate filters leave them out.
