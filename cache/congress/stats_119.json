@@ -1,6 +1,6 @@
 {
  "congress": 119,
- "generated_at": 1797395669,
+ "generated_at": 1797450109,
  "rows": [
   {
    "bioguideId": "A000055",
@@ -7784,7 +7784,7 @@
  },
  "verification": {
   "complete": true,
-  "verified_at": "2026-12-16T04:33:13Z",
+  "verified_at": "2026-12-16T19:40:20Z",
   "types": {
    "hr": {
     "listed": 11414,
@@ -7794,7 +7794,7 @@
    "s": {
     "listed": 5947,
     "parsed": 5947,
-    "zip_modified": "15-Dec-2026 21:01"
+    "zip_modified": "16-Dec-2026 18:06"
    },
    "hjres": {
     "listed": 231,
