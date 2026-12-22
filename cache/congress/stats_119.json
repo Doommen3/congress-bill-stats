@@ -1,6 +1,6 @@
 {
  "congress": 119,
- "generated_at": 1797881401,
+ "generated_at": 1797959870,
  "rows": [
   {
    "bioguideId": "A000055",
@@ -1676,7 +1676,7 @@
    "chamber": "House",
    "sponsored_total": 40,
    "primary_sponsor_total": 40,
-   "cosponsor_total": 550,
+   "cosponsor_total": 551,
    "original_cosponsor_total": 255,
    "enacted_total": 0,
    "public_law_count": 0,
@@ -3146,7 +3146,7 @@
    "chamber": "House",
    "sponsored_total": 35,
    "primary_sponsor_total": 35,
-   "cosponsor_total": 538,
+   "cosponsor_total": 539,
    "original_cosponsor_total": 183,
    "enacted_total": 0,
    "public_law_count": 0,
@@ -5456,7 +5456,7 @@
    "chamber": "House",
    "sponsored_total": 15,
    "primary_sponsor_total": 15,
-   "cosponsor_total": 329,
+   "cosponsor_total": 330,
    "original_cosponsor_total": 208,
    "enacted_total": 0,
    "public_law_count": 0,
@@ -7010,7 +7010,7 @@
    "chamber": "House",
    "sponsored_total": 53,
    "primary_sponsor_total": 53,
-   "cosponsor_total": 629,
+   "cosponsor_total": 630,
    "original_cosponsor_total": 353,
    "enacted_total": 1,
    "public_law_count": 1,
@@ -7108,7 +7108,7 @@
    "chamber": "House",
    "sponsored_total": 41,
    "primary_sponsor_total": 41,
-   "cosponsor_total": 1003,
+   "cosponsor_total": 1004,
    "original_cosponsor_total": 654,
    "enacted_total": 0,
    "public_law_count": 0,
@@ -7798,27 +7798,27 @@
  },
  "verification": {
   "complete": true,
-  "verified_at": "2026-12-21T19:29:24Z",
+  "verified_at": "2026-12-22T17:16:08Z",
   "types": {
    "hr": {
     "listed": 11572,
     "parsed": 11572,
-    "zip_modified": "21-Dec-2026 19:29"
+    "zip_modified": "22-Dec-2026 17:00"
    },
    "s": {
     "listed": 6088,
     "parsed": 6088,
-    "zip_modified": "21-Dec-2026 19:29"
+    "zip_modified": "22-Dec-2026 17:07"
    },
    "hjres": {
     "listed": 231,
     "parsed": 231,
-    "zip_modified": "21-Dec-2026 08:40"
+    "zip_modified": "22-Dec-2026 09:18"
    },
    "sjres": {
     "listed": 222,
     "parsed": 222,
-    "zip_modified": "20-Dec-2026 14:51"
+    "zip_modified": "22-Dec-2026 10:46"
    }
   },
   "checks": {
