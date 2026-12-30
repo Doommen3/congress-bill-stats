@@ -1,6 +1,6 @@
 {
  "congress": 119,
- "generated_at": 1798565658,
+ "generated_at": 1798656163,
  "rows": [
   {
    "bioguideId": "A000055",
@@ -456,8 +456,8 @@
    "party": "D",
    "state": "VA",
    "chamber": "House",
-   "sponsored_total": 67,
-   "primary_sponsor_total": 67,
+   "sponsored_total": 68,
+   "primary_sponsor_total": 68,
    "cosponsor_total": 321,
    "original_cosponsor_total": 216,
    "enacted_total": 0,
@@ -6870,8 +6870,8 @@
    "chamber": "House",
    "sponsored_total": 47,
    "primary_sponsor_total": 47,
-   "cosponsor_total": 357,
-   "original_cosponsor_total": 123,
+   "cosponsor_total": 358,
+   "original_cosponsor_total": 124,
    "enacted_total": 0,
    "public_law_count": 0,
    "private_law_count": 0
@@ -7724,8 +7724,8 @@
    "chamber": "House",
    "sponsored_total": 28,
    "primary_sponsor_total": 28,
-   "cosponsor_total": 358,
-   "original_cosponsor_total": 58,
+   "cosponsor_total": 359,
+   "original_cosponsor_total": 59,
    "enacted_total": 0,
    "public_law_count": 0,
    "private_law_count": 0
@@ -7788,7 +7788,7 @@
   }
  ],
  "summary": {
-  "total_bills": 18158,
+  "total_bills": 18159,
   "total_laws": 166,
   "public_laws": 164,
   "private_laws": 2,
@@ -7798,27 +7798,27 @@
  },
  "verification": {
   "complete": true,
-  "verified_at": "2026-12-29T17:33:42Z",
+  "verified_at": "2026-12-30T18:41:18Z",
   "types": {
    "hr": {
-    "listed": 11617,
-    "parsed": 11617,
-    "zip_modified": "29-Dec-2026 16:55"
+    "listed": 11618,
+    "parsed": 11618,
+    "zip_modified": "30-Dec-2026 17:31"
    },
    "s": {
     "listed": 6088,
     "parsed": 6088,
-    "zip_modified": "29-Dec-2026 16:41"
+    "zip_modified": "30-Dec-2026 16:44"
    },
    "hjres": {
     "listed": 231,
     "parsed": 231,
-    "zip_modified": "29-Dec-2026 11:41"
+    "zip_modified": "30-Dec-2026 16:38"
    },
    "sjres": {
     "listed": 222,
     "parsed": 222,
-    "zip_modified": "24-Dec-2026 12:56"
+    "zip_modified": "30-Dec-2026 15:32"
    }
   },
   "checks": {
