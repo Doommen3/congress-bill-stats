@@ -1,6 +1,6 @@
 {
  "congress": 119,
- "generated_at": 1798825568,
+ "generated_at": 1798907877,
  "rows": [
   {
    "bioguideId": "A000055",
@@ -7798,22 +7798,22 @@
  },
  "verification": {
   "complete": true,
-  "verified_at": "2027-01-01T17:45:10Z",
+  "verified_at": "2027-01-02T16:37:22Z",
   "types": {
    "hr": {
     "listed": 11645,
     "parsed": 11645,
-    "zip_modified": "01-Jan-2027 17:31"
+    "zip_modified": "02-Jan-2027 16:33"
    },
    "s": {
     "listed": 6088,
     "parsed": 6088,
-    "zip_modified": "01-Jan-2027 17:29"
+    "zip_modified": "02-Jan-2027 16:36"
    },
    "hjres": {
     "listed": 231,
     "parsed": 231,
-    "zip_modified": "01-Jan-2027 17:27"
+    "zip_modified": "02-Jan-2027 15:26"
    },
    "sjres": {
     "listed": 222,
